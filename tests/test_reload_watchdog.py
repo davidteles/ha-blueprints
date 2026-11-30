@@ -1,15 +1,24 @@
 """Reload when an entity freezes: reload, then prove it worked (confirmed / NOT confirmed / FAILED)."""
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
-from pytest_homeassistant_custom_component.common import async_mock_service
+from pytest_homeassistant_custom_component.common import async_fire_time_changed, async_mock_service
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from .conftest import settle
 
 BP = "system/reload_when_entity_freezes.yaml"
 WATCHED = "sensor.car_battery"
+
+
+@pytest.fixture(autouse=True, params=["08:00:30", "08:02:10", "08:04:59", "08:21:40"])
+def start_minute(request, freezer):
+    """The result must not depend on where the clock starts relative to the 5-minute check."""
+    freezer.move_to(f"2026-11-30 {request.param}+00:00")
 
 
 @pytest.fixture
@@ -28,6 +37,18 @@ async def watchdog(hass: HomeAssistant, load_blueprint, notify):
     return {"log": log, "outcome": outcome}
 
 
+async def reload_then_wait(hass, later):
+    """Past the 10 minutes that trigger a reload, then past the 10-minute wait for proof.
+
+    The wait's timeout runs on the event loop's own clock, which the frozen wall
+    clock doesn't move on every runner, so it is also fired as a time 11 minutes
+    ahead (the way Home Assistant's own tests expire timeouts)."""
+    for _ in range(4):
+        await later(minutes=5)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
+    await settle(hass)
+
+
 def messages(log):
     return [c.data["message"] for c in log]
 
@@ -43,22 +64,19 @@ async def test_frozen_reload_confirmed_tells_you_once(hass, watchdog, notify, la
 
 async def test_still_unavailable_after_the_reload_is_a_failure_and_notifies(hass, watchdog, notify, later):
     hass.states.async_set(WATCHED, "unavailable", {"friendly_name": "Car battery"})
-    await later(minutes=16)                             # unavailable 10+ min -> reload, nothing comes back
-    await later(minutes=11)
+    await reload_then_wait(hass, later)                       # unavailable 10+ min -> reload, nothing comes back
     assert messages(watchdog["log"])[-1].startswith("FAILED: still unavailable 10 minutes after the reload")
     assert notify[-1].data["title"] == "⚠️ Car battery did not come back"
 
 
 async def test_available_but_nothing_new_is_not_confirmed(hass, watchdog, notify, later):
-    await later(minutes=16)                             # frozen; the reload doesn't bring a report
-    await later(minutes=11)
+    await reload_then_wait(hass, later)                       # frozen; the reload doesn't bring a report
     assert messages(watchdog["log"])[-1].startswith("reloaded but NOT confirmed")
     assert notify == [], "not confirmed is logged, not pushed"
 
 
 async def test_cooldown_still_holds(hass, watchdog, notify, later):
-    await later(minutes=16)
-    await later(minutes=11)
+    await reload_then_wait(hass, later)
     n = len([m for m in messages(watchdog["log"]) if m.startswith("asking")])
     await later(minutes=30)
     assert len([m for m in messages(watchdog["log"]) if m.startswith("asking")]) == n, "no second reload within 2 h"
