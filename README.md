@@ -145,7 +145,7 @@ tap_action:
 | Blueprint | What it does | Import |
 |---|---|---|
 | **Keep rooms cool on hot afternoons** | Hot and nobody home → sunny-side blinds part-way down (plants keep their light); open again when the sun moves on or someone comes home. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdavidteles%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fcomfort%2Fkeep_rooms_cool.yaml) |
-| **"Close the windows"** | Warmer outside than in while it's already warm, or colder outside while it's already cool → reminder. | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdavidteles%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fcomfort%2Fclose_windows_reminder.yaml) |
+| **"Close the windows"** | A window open while it rains, it's hotter or cold outside, the house is cooling down or damp air comes in → one reminder that says why and names the windows (with the phone app, optionally taken away once they're closed). | [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdavidteles%2Fha-blueprints%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fcomfort%2Fclose_windows_reminder.yaml) |
 
 ## Energy
 
