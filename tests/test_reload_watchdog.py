@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 from pytest_homeassistant_custom_component.common import async_fire_time_changed, async_mock_service
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 
 from .conftest import settle
@@ -29,7 +29,10 @@ async def watchdog(hass: HomeAssistant, load_blueprint, notify):
     log = async_mock_service(hass, "logbook", "log")
     outcome = {"after_reload": None}
 
+    @callback
     def _reload(call):
+        # @callback: run in the event loop, in step with the automation (a plain function would
+        # run in a worker thread, so the test could look before the reload finished).
         if outcome["after_reload"] is not None:
             hass.states.async_set(WATCHED, outcome["after_reload"], {"friendly_name": "Car battery"}, force_update=True)
 
