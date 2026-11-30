@@ -7,6 +7,9 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
+
+from homeassistant.core import Context
 from homeassistant.util import dt as dt_util
 
 from .test_drying_place import ALERT, ON_RACK, PLACE, RAIN, WAITING, _hang, rack, rack_inputs  # noqa: F401 (fixtures)
@@ -180,21 +183,45 @@ async def test_b4_a_trace_amount_is_not_rain(hass, rack, later):
     assert hass.states.get(ALERT).state == "off"
 
 
-# ---------------------------------------------------------------- B3 (review 23 Nov): B really hung while A is still drying
+# ---------------------------------------------------------------- Two loads: B hung indoors while A is still outside
 
-async def test_b3_one_load_at_a_time_b_hung_indoors_ends_as_outside_watch(hass, rack, later):
-    """Documented limitation (README 'Drying rack'): the rack tracks ONE load.
+@pytest.mark.parametrize("how", ["one_caller", "tap_then_tap"])
+async def test_two_loads_b_indoors_keeps_a_outside_and_watched(hass, rack, later, how):
+    """A outside -> B finishes -> B hung indoors: the rack keeps counting as Outside, so A's
+    rain watch goes on; the dehumidifier switches on for B and the phones at home are told.
 
-    A outside -> B finishes -> B is hung indoors while A is still out: the rack's place becomes
-    Indoors, so A's outside rain watch ends. Bring A in (or answer 'Outside' for B) first.
-    """
+    one_caller: a script or a phone button sets the place and ends "waiting" in one go (same context).
+    tap_then_tap: the place is picked on a dashboard, then "waiting" ends a moment later."""
     await _hang(hass, "Outside")                       # A outside
     await _new_wash(hass)                              # B finishes
-    await _hang(hass, "Indoors")                       # B hung indoors, A still outside
+    ctx = Context()
+    await hass.services.async_call("input_select", "select_option", {"entity_id": PLACE, "option": "Indoors"},
+                                   blocking=True, context=ctx if how == "one_caller" else None)
+    if how == "tap_then_tap":
+        await later(seconds=2)
+    await hass.services.async_call("input_boolean", "turn_off", {"entity_id": WAITING},
+                                   blocking=True, context=ctx if how == "one_caller" else None)
+    await _run(hass)
     assert hass.states.get(ON_RACK).state == "on"
-    assert hass.states.get(PLACE).state == "Indoors", "one place for the rack: the newest answer wins"
+    assert hass.states.get(PLACE).state == "Outside", "A is still outside"
+    assert len(rack["dehum_on"]) == 1, "the dehumidifier serves B"
+    told = [c.data for c in rack["alex"] if c.data.get("title") == "👕 One load still outside"]
+    assert len(told) == 1 and not [c for c in rack["sam"] if c.data.get("title") == "👕 One load still outside"]
     _rain_soon(rack)
     await later(minutes=5)
     await _run(hass)
-    assert hass.states.get(ALERT).state == "off", "A's outside watch has ended (the documented limitation)"
+    assert hass.states.get(ALERT).state == "on", "A's rain watch still runs"
 
+
+async def test_two_loads_moving_a_load_indoors_on_purpose_still_works(hass, rack, later):
+    """No new load waiting: Indoors is a deliberate move, and the rain watch ends as before."""
+    await _hang(hass, "Outside")
+    await hass.services.async_call("input_select", "select_option", {"entity_id": PLACE, "option": "Indoors"}, blocking=True)
+    await _run(hass)
+    assert hass.states.get(PLACE).state == "Indoors"
+    assert len(rack["dehum_on"]) == 1
+    assert not [c for c in rack["alex"] if c.data.get("title") == "👕 One load still outside"]
+    _rain_soon(rack)
+    await later(minutes=5)
+    await _run(hass)
+    assert hass.states.get(ALERT).state == "off"
