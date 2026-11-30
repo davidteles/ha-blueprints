@@ -1,21 +1,35 @@
 blueprint:
-  name: '"Close the windows" — to keep the warmth in, or the cold out'
+  name: '"Close the windows" — one reminder that says why'
   description: >-
-    Two friendly reminders while someone is home:
+    One reminder, while someone is home and a window is open, that says why it
+    is time to close it:
 
 
-    - **Too warm:** it is already warm inside and now warmer outside than in —
-      close the windows to stop the heat coming in.
+    - **Rain:** it is raining now, or your "rain soon" sensor is on (straight
+      away).
 
-    - **Too cold:** it is already cool inside and colder outside than in —
-      close the windows to keep the warmth.
+    - **Hotter outside:** inside is already warm and outside is warmer still.
+
+    - **Cold outside:** a short airing is enough when it is this cold.
+
+    - **The house is cooling down:** inside is getting cool and outside is
+      colder.
+
+    - **Damp air coming in:** with humidity sensors inside and out, when the
+      outside air holds clearly more water (g/m³, worked out from temperature
+      and humidity) than the inside air.
 
 
-    It only reminds you when a window is actually open, and names the open
-    ones. By default it watches every window sensor that belongs to a room
-    (Settings → Areas), so a new sensor counts as soon as it has a room; you can
-    also pick the windows yourself or exclude some. Without any window
-    sensors it reminds you as before.
+    The temperature reasons wait until a window has been open for a while, the
+    damp one longer. The message names the open windows. It doesn't repeat for
+    a few hours (an hour for rain). With the Home Assistant phone app it can
+    also take the reminder away once every window is closed (turn that on below).
+
+
+    By default it watches every window sensor that belongs to a room (Settings →
+    Areas), so a new sensor counts as soon as it has a room; you can also pick
+    the windows yourself or exclude some. Without any window sensors it still
+    reminds you, without the list of windows.
   domain: automation
   source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/comfort/close_windows_reminder.yaml
   input:
@@ -26,15 +40,20 @@ blueprint:
       name: Indoor temperature
       selector: { entity: { domain: sensor, device_class: temperature } }
     warm:
-      name: '"Too warm" when inside is above'
+      name: '"Hotter outside" when inside is above'
       default: 22
       selector: { number: { min: 15, max: 35, step: 0.5, unit_of_measurement: "°C" } }
     cold:
-      name: '"Too cold" when inside is below'
+      name: '"The house is cooling down" when inside is below'
       default: 19
       selector: { number: { min: 10, max: 25, step: 0.5, unit_of_measurement: "°C" } }
+    cold_outside:
+      name: '"Cold outside" when outside is below'
+      description: A 5–10 minute airing is enough at this temperature.
+      default: 10
+      selector: { number: { min: -10, max: 20, step: 0.5, unit_of_measurement: "°C" } }
     wait:
-      name: For at least
+      name: Window open for at least (temperature reasons)
       default: { minutes: 5 }
       selector: { duration: {} }
     home_zone:
@@ -51,21 +70,95 @@ blueprint:
       description: E.g. a "window open" guess from a thermostat.
       default: []
       selector: { entity: { domain: binary_sensor, multiple: true } }
+    rain_now:
+      name: Rain sensor (optional)
+      description: A rain gauge (rain when above 0) or a binary rain sensor (rain when on).
+      default: ""
+      selector: { entity: { domain: [sensor, binary_sensor] } }
+    rain_soon:
+      name: '"Rain soon" sensor (optional)'
+      description: Any binary sensor that is on when rain is expected soon, e.g. a template on your forecast.
+      default: ""
+      selector: { entity: { domain: binary_sensor } }
+    outdoor_humidity:
+      name: Outdoor humidity (optional)
+      default: ""
+      selector: { entity: { domain: sensor, device_class: humidity } }
+    indoor_humidity:
+      name: Indoor humidity (optional)
+      description: With both humidity sensors, damp air coming in is a reason too.
+      default: ""
+      selector: { entity: { domain: sensor, device_class: humidity } }
+    damp_margin:
+      name: '"Damp air" when outside holds more water by'
+      default: 1
+      selector: { number: { min: 0.2, max: 5, step: 0.1, unit_of_measurement: "g/m³" } }
+    damp_wait:
+      name: Window open for at least (damp air)
+      default: { minutes: 30 }
+      selector: { duration: {} }
+    repeat_after:
+      name: Not again for
+      default: { hours: 3 }
+      selector: { duration: {} }
+    rain_repeat_after:
+      name: Not again for (rain)
+      default: { hours: 1 }
+      selector: { duration: {} }
+    clear_when_closed:
+      name: Take the reminder away when every window is closed
+      description: Only with the Home Assistant phone app (notify.mobile_app_… or a group of them); other notification services would show the word "clear_notification".
+      default: false
+      selector: { boolean: {} }
     notify_action:
       name: Notification action
       default: notify.notify
       selector: { text: {} }
 
-mode: single
+mode: queued
+max: 5
 
 trigger_variables:
+  chosen_t: !input windows
+  exclude_t: !input exclude
+  rain_now_t: !input rain_now
+
+triggers:
+  - trigger: time_pattern
+    minutes: /5
+    id: check
+  - trigger: template
+    value_template: >-
+      {% set g = states(rain_now_t) if rain_now_t else 'unknown' %}
+      {{ g == 'on' or (g | is_number and g | float > 0) }}
+    id: check
+  - trigger: template
+    value_template: >-
+      {% set ns = namespace(n=0) %}
+      {% for s in states.binary_sensor | selectattr('attributes.device_class', 'defined')
+           | selectattr('attributes.device_class', 'eq', 'window') %}
+      {% if (s.entity_id in chosen_t if chosen_t | count > 0 else area_id(s.entity_id) and s.entity_id not in exclude_t)
+            and s.state == 'on' %}{% set ns.n = ns.n + 1 %}{% endif %}
+      {% endfor %}{{ ns.n == 0 }}
+    id: closed
+
+variables:
+  notify_action: !input notify_action
   outdoor: !input outdoor
   indoor: !input indoor
   warm: !input warm
   cold: !input cold
-
-variables:
-  notify_action: !input notify_action
+  cold_outside: !input cold_outside
+  wait: !input wait
+  damp_wait: !input damp_wait
+  damp_margin: !input damp_margin
+  rain_now: !input rain_now
+  rain_soon: !input rain_soon
+  outdoor_humidity: !input outdoor_humidity
+  indoor_humidity: !input indoor_humidity
+  repeat_after: !input repeat_after
+  rain_repeat_after: !input rain_repeat_after
+  clear_when_closed: !input clear_when_closed
   chosen: !input windows
   exclude: !input exclude
   watched: >-
@@ -75,33 +168,79 @@ variables:
          | selectattr('attributes.device_class', 'eq', 'window') %}
     {% if area_id(s.entity_id) and s.entity_id not in exclude %}{% set ns.o = ns.o + [s.entity_id] %}{% endif %}
     {% endfor %}{{ ns.o }}{% endif %}
-  open_names: "{{ watched | select('is_state', 'on') | map('state_attr', 'friendly_name') | list }}"
-
-triggers:
-  - trigger: template
-    value_template: >-
-      {% set o = states(outdoor) | float(none) %}{% set i = states(indoor) | float(none) %}
-      {{ o is not none and i is not none and o > i and i > warm | float }}
-    for: !input wait
-    id: warm
-  - trigger: template
-    value_template: >-
-      {% set o = states(outdoor) | float(none) %}{% set i = states(indoor) | float(none) %}
-      {{ o is not none and i is not none and o < i and i < cold | float }}
-    for: !input wait
-    id: cold
+  open_windows: "{{ watched | select('is_state', 'on') | list }}"
+  open_names: "{{ open_windows | map('state_attr', 'friendly_name') | list }}"
+  # How long the longest-open window has been open. Without window sensors,
+  # the temperature reasons count as due (as before this version).
+  open_minutes: >-
+    {% if watched | count == 0 %}{{ 100000 }}{% else %}
+    {% set ns = namespace(m=0) %}
+    {% for e in open_windows %}{% set ns.m = [ns.m, ((now() - states[e].last_changed).total_seconds() / 60) | int] | max %}{% endfor %}
+    {{ ns.m }}{% endif %}
+  reason: >-
+    {%- macro secs(d) -%}{{ (d.hours | default(0) | int * 3600 + d.minutes | default(0) | int * 60 + d.seconds | default(0) | int) if d is mapping else 0 }}{%- endmacro -%}
+    {%- macro ah(t, rh) -%}{{ 6.112 * e ** (17.67 * t / (t + 243.5)) * rh * 2.1674 / (273.15 + t) }}{%- endmacro -%}
+    {%- set o = states(outdoor) | float(none) -%}
+    {%- set i = states(indoor) | float(none) -%}
+    {%- set g = states(rain_now) if rain_now else 'unknown' -%}
+    {%- set raining = g == 'on' or (g | is_number and g | float > 0) -%}
+    {%- set soon = rain_soon != '' and is_state(rain_soon, 'on') -%}
+    {%- set m = open_minutes | int(0) -%}
+    {%- set due = m * 60 >= secs(wait) | int -%}
+    {%- set ho = states(outdoor_humidity) | float(none) if outdoor_humidity else none -%}
+    {%- set hi = states(indoor_humidity) | float(none) if indoor_humidity else none -%}
+    {%- set ao = ah(o, ho) | float if o is not none and ho is not none else none -%}
+    {%- set ai = ah(i, hi) | float if i is not none and hi is not none else none -%}
+    {%- if raining -%}it is raining
+    {%- elif soon -%}rain is on the way
+    {%- elif due and o is not none and i is not none and i > warm | float and o > i -%}it is warmer outside ({{ o }} °C) than inside ({{ i }} °C)
+    {%- elif due and o is not none and o < cold_outside | float -%}it is cold outside ({{ o }} °C), a 5–10 minute airing is enough
+    {%- elif due and o is not none and i is not none and i < cold | float and o < i -%}the house is cooling down ({{ i }} °C inside, {{ o }} °C outside)
+    {%- elif m * 60 >= secs(damp_wait) | int and ao is not none and ai is not none and ao > ai + damp_margin | float -%}damp air is coming in ({{ ao | round(1) }} g/m³ outside, {{ ai | round(1) }} inside)
+    {%- endif -%}
+  is_rain: "{{ reason.startswith('it is raining') or reason.startswith('rain is') }}"
+  quiet_seconds: >-
+    {% set d = rain_repeat_after if is_rain else repeat_after %}
+    {{ (d.hours | default(0) | int * 3600 + d.minutes | default(0) | int * 60 + d.seconds | default(0) | int) if d is mapping else 0 }}
 
 conditions:
-  - condition: numeric_state
-    entity_id: !input home_zone
-    above: 0
-  - condition: template
-    value_template: "{{ watched | count == 0 or open_names | count > 0 }}"
+  - condition: or
+    conditions:
+      - alias: Every window closed, take the reminder away
+        condition: and
+        conditions:
+          - condition: trigger
+            id: closed
+          - condition: template
+            value_template: "{{ clear_when_closed }}"
+      - alias: A reason, someone home, not too soon
+        condition: and
+        conditions:
+          - condition: trigger
+            id: check
+          - condition: numeric_state
+            entity_id: !input home_zone
+            above: 0
+          - condition: template
+            value_template: "{{ reason | trim != '' and (watched | count == 0 or open_windows | count > 0) }}"
+          - condition: template
+            value_template: >-
+              {% set last = this.attributes.last_triggered %}
+              {{ last is none or (now() - last).total_seconds() >= quiet_seconds | int }}
 
 actions:
-  - action: "{{ notify_action }}"
-    data:
-      title: "🪟 Time to close the windows"
-      message: >-
-        {% if trigger.id == 'warm' %}It's warmer outside ({{ states(outdoor) }} °C) than inside ({{ states(indoor) }} °C) — close them to keep the heat out.{% else %}It's colder outside ({{ states(outdoor) }} °C) than inside ({{ states(indoor) }} °C) — close them to keep the warmth in.{% endif %}{% if open_names | count > 0 %} Open: {{ open_names[:-1] | join(', ') ~ (' and ' if open_names | count > 1 else '') ~ open_names[-1] }}.{% endif %}
-      data: { tag: close-windows }
+  - if:
+      - condition: trigger
+        id: closed
+    then:
+      - action: "{{ notify_action }}"
+        data:
+          message: clear_notification
+          data: { tag: close-windows }
+    else:
+      - action: "{{ notify_action }}"
+        data:
+          title: "🪟 Close the {{ 'window' if open_names | count == 1 else 'windows' }}"
+          message: >-
+            {{ (reason | trim)[:1] | upper ~ (reason | trim)[1:] }}.{% if open_names | count > 0 %} Open: {{ open_names[:-1] | join(', ') ~ (' and ' if open_names | count > 1 else '') ~ open_names[-1] }}.{% endif %}
+          data: { tag: close-windows }
