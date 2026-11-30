@@ -2,7 +2,7 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/); each entry links to its full release notes on GitHub, which also say how each change was tested.
 
-## [1.20.0] — 2026-11-29
+## [1.20.0] — 2026-11-30
 
 Three home features, now in the blueprints.
 
