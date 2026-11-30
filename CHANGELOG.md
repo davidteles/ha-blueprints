@@ -2,6 +2,14 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/); each entry links to its full release notes on GitHub, which also say how each change was tested.
 
+## [1.20.0] — 2026-11-29
+
+Three home features, now in the blueprints.
+
+- **"Close the windows": one reminder that says why** ([#46](https://github.com/davidteles/ha-blueprints/pull/46)): rain now or soon, hotter outside, cold outside (a short airing is enough), the house cooling down, or damp air coming in (optional humidity sensors, g/m³). Only while a window is open and someone is home; no repeat for 3 h (1 h for rain); optionally taken away once every window is closed (phone app).
+- **Drying rack: two loads** ([#47](https://github.com/davidteles/ha-blueprints/pull/47)): a new load hung indoors while an earlier one is still outside keeps the rack Outside, so the rain watch goes on; the dehumidifier switches on and the phones at home are told.
+- **Reload watchdog checks the reload worked** ([#48](https://github.com/davidteles/ha-blueprints/pull/48)): the logbook says confirmed, NOT confirmed or FAILED, and a failure always notifies.
+
 ## [1.19.0] — 2026-11-28
 
 Laundry drying advice: no rain is not enough to dry ([#45](https://github.com/davidteles/ha-blueprints/pull/45)).
@@ -234,6 +242,7 @@ Live Activities, forgotten phone, backup pause.
 - **Shopping:** buy-again ranking, add without duplicates (script), shopping list by voice.
 - **Small helpers:** pause an appliance while a window is open, alert that clears itself.
 
+[1.20.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.20.0
 [1.19.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.19.0
 [1.18.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.18.0
 [1.17.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.17.0
