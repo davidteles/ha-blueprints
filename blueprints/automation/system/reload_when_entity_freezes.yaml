@@ -5,8 +5,15 @@ blueprint:
     or one important entity (a to-do list, a sensor) drops to "unavailable" and
     never comes back until you press "Reload". This watches one entity and
     reloads its integration when it has not reported for a while (frozen) or
-    has been unavailable for a while. A cooldown stops reload loops, and you get
-    a short message the first time it happens after Home Assistant starts.
+    has been unavailable for a while. A cooldown stops reload loops.
+
+
+    **It checks that the reload worked.** After reloading it waits for the
+    entity to report again, then writes to the logbook: *asking for a reload*,
+    then *confirmed* (it reports again), *NOT confirmed* (it is available but
+    hasn't reported anything new) or *FAILED* (still unavailable). A failure
+    always sends a notification; a reload that worked only does so the first
+    time.
 
 
     Frozen means the entity has not reported any update, not even the same
@@ -35,12 +42,17 @@ blueprint:
       name: Wait at least this long between reloads
       default: 2
       selector: { number: { min: 0, max: 24, unit_of_measurement: h } }
+    confirm_minutes:
+      name: Wait this long for it to report again
+      default: 10
+      selector: { number: { min: 1, max: 60, unit_of_measurement: min } }
     notify_action:
       name: Notification action (leave empty for none)
       default: notify.notify
       selector: { text: {} }
 
 mode: single
+max_exceeded: silent
 
 variables:
   watched: !input watched
@@ -48,6 +60,7 @@ variables:
   minutes: !input minutes
   cooldown_hours: !input cooldown_hours
   notify_action: !input notify_action
+  confirm_minutes: !input confirm_minutes
 
 triggers:
   - trigger: time_pattern
@@ -69,19 +82,57 @@ conditions:
 actions:
   - variables:
       first_time: "{{ this.attributes.last_triggered is none }}"
+      name: "{{ state_attr(watched, 'friendly_name') or watched }}"
+      why: "{{ 'stopped updating' if states(watched) not in ['unavailable', 'unknown'] else 'been unavailable' }}"
+      before: "{{ as_timestamp(states[watched].last_reported) if states[watched] is not none else 0 }}"
+  - action: logbook.log
+    continue_on_error: true
+    data: { name: "{{ name }}", entity_id: "{{ watched }}", message: "asking for a reload: it had {{ why }} for {{ minutes | int }} minutes" }
   - action: homeassistant.reload_config_entry
     target: { entity_id: "{{ watched }}" }
     continue_on_error: true
-  - if:
-      - condition: template
-        value_template: "{{ first_time and notify_action | length > 0 }}"
-    then:
-      - action: "{{ notify_action }}"
+  - alias: Wait for proof that it worked (a new report)
+    wait_template: >-
+      {% set s = states[watched] %}
+      {{ s is not none and s.state not in ['unavailable', 'unknown'] and as_timestamp(s.last_reported) > before | float(0) }}
+    timeout: "{{ confirm_minutes | int * 60 }}"
+    continue_on_timeout: true
+  - choose:
+      - conditions: "{{ wait.completed }}"
+        sequence:
+          - action: logbook.log
+            continue_on_error: true
+            data: { name: "{{ name }}", entity_id: "{{ watched }}", message: "confirmed: it reports again" }
+          - if:
+              - condition: template
+                value_template: "{{ first_time and notify_action | length > 0 }}"
+            then:
+              - action: "{{ notify_action }}"
+                continue_on_error: true
+                data:
+                  title: "🔄 Reloaded {{ name }}"
+                  message: >-
+                    It had {{ why }} for {{ minutes | int }} minutes, so its integration was reloaded, and it reports again.
+                    You only get this message once; later reloads that work are only in the logbook.
+                  data: { tag: "freeze-watch-{{ watched }}" }
+      - conditions: "{{ states(watched) not in ['unavailable', 'unknown'] }}"
+        sequence:
+          - action: logbook.log
+            continue_on_error: true
+            data: { name: "{{ name }}", entity_id: "{{ watched }}", message: "reloaded but NOT confirmed: it is available but has not reported anything new" }
+    default:
+      - action: logbook.log
         continue_on_error: true
-        data:
-          title: "🔄 Reloaded {{ state_attr(watched, 'friendly_name') or watched }}"
-          message: >-
-            It had {{ 'stopped updating' if states(watched) not in ['unavailable', 'unknown'] else 'been unavailable' }}
-            for {{ minutes | int }} minutes, so its integration was reloaded. You only get this message once;
-            later reloads happen silently (see the automation's traces).
-          data: { tag: "freeze-watch-{{ watched }}" }
+        data: { name: "{{ name }}", entity_id: "{{ watched }}", message: "FAILED: still unavailable {{ confirm_minutes | int }} minutes after the reload" }
+      - if:
+          - condition: template
+            value_template: "{{ notify_action | length > 0 }}"
+        then:
+          - action: "{{ notify_action }}"
+            continue_on_error: true
+            data:
+              title: "⚠️ {{ name }} did not come back"
+              message: >-
+                Its integration was reloaded because it had {{ why }}, but it is still unavailable
+                {{ confirm_minutes | int }} minutes later. Check the device or service.
+              data: { tag: "freeze-watch-{{ watched }}" }
