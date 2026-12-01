@@ -102,3 +102,30 @@ async def test_charger_status_is_ignored_while_the_car_is_away(hass, ev, later):
     await settle(hass)
     await later(seconds=1)
     assert not _cards(ev)
+
+
+def _cleared(calls):
+    return [c.data["data"]["tag"] for c in calls if c.data.get("message") == "clear_notification"]
+
+
+async def test_closes_are_sent_again_but_never_for_the_card_showing(hass, ev, later):
+    hass.states.async_set(STATE, "charging")
+    await later(seconds=20)
+    assert hass.states.get(PHASE).state == "charging"
+    hass.states.async_set(STATE, "connect_cable")
+    await later(seconds=30)
+    assert hass.states.get(PHASE).state == "none"
+    assert _cleared(ev).count("live_car_charging") == 1, "closed when unplugged"
+    await later(minutes=2)
+    assert _cleared(ev).count("live_car_charging") == 2, "sent again 2 min later"
+    await later(minutes=8)
+    assert _cleared(ev).count("live_car_charging") == 3, "and 10 min later"
+    await later(minutes=30)
+    assert _cleared(ev).count("live_car_charging") == 3, "then it stops"
+
+
+async def test_resend_keeps_the_charging_card(hass, ev, later):
+    hass.states.async_set(STATE, "charging")
+    await later(minutes=11)
+    assert "live_car_charging" not in _cleared(ev)
+    assert {"live_car_plugged", "live_car_charged"} <= set(_cleared(ev))

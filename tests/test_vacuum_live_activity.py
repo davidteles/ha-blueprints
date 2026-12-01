@@ -104,3 +104,39 @@ async def test_hide_closes_the_card_and_sends_one_note_at_the_end(hass, robot, l
     new = _cards(robot)[before:]
     assert len(new) == 1 and new[0].data["data"]["tag"] == "live_robot_hidden_done"
     assert "live_update" not in new[0].data["data"], "a normal notification, not a card"
+
+
+async def test_close_is_sent_again_after_2_and_10_minutes(hass, robot, later):
+    """iPhones sometimes miss a close and keep a finished card for hours."""
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    hass.states.async_set(VAC, "docked")
+    await later(seconds=20)
+    await later(minutes=31)
+    assert _cleared(robot).count(TAG) == 1
+    await later(minutes=2)
+    assert _cleared(robot).count(TAG) == 2, "sent again after 2 min"
+    await later(minutes=8)
+    assert _cleared(robot).count(TAG) == 3, "and after 10 min"
+    await later(minutes=30)
+    assert _cleared(robot).count(TAG) == 3, "then it stops"
+
+
+async def test_resend_never_closes_the_card_that_is_showing(hass, robot, later):
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    await later(minutes=11)
+    assert TAG not in _cleared(robot), "the cleaning card stays"
+    assert OLD_TAGS <= set(_cleared(robot))
+
+
+async def test_a_new_clean_cancels_the_resend(hass, robot, later):
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    hass.states.async_set(VAC, "docked")
+    await later(seconds=20)
+    await later(minutes=31)
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    await later(minutes=11)
+    assert _cleared(robot).count(TAG) == 1, "the new clean's card is not closed"

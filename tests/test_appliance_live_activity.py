@@ -1,0 +1,49 @@
+"""Appliance (washer) Live Activity: closes are sent again a few minutes later.
+
+iPhones sometimes miss a close and keep a finished card on the lock screen for
+hours, so every close is repeated 2 and 10 minutes after the phase changed,
+without ever closing the card that belongs to the current phase.
+"""
+from __future__ import annotations
+
+import pytest
+
+from homeassistant.core import HomeAssistant
+
+JOB, PHASE = "sensor.washer_job", "input_text.washer_phase"
+
+
+@pytest.fixture
+async def washer(hass: HomeAssistant, load_blueprint, helpers, notify):
+    await helpers(texts=["washer_phase"])
+    hass.states.async_set(JOB, "none")
+    await load_blueprint("laundry/appliance_live_activity.yaml", {
+        "job_state": JOB, "phase_helper": PHASE, "name": "Washer", "notify_action": "notify.phone"})
+    return notify
+
+
+def _cleared(calls):
+    return [c.data["data"]["tag"] for c in calls if c.data.get("message") == "clear_notification"]
+
+
+async def test_running_card_is_never_closed_by_the_resend(hass, washer, later):
+    hass.states.async_set(JOB, "wash")
+    await later(seconds=20)
+    assert hass.states.get(PHASE).state == "running"
+    await later(minutes=11)
+    assert "live_washer_running" not in _cleared(washer)
+
+
+async def test_close_is_sent_again_after_2_and_10_minutes(hass, washer, later):
+    hass.states.async_set(JOB, "wash")
+    await later(seconds=20)
+    hass.states.async_set(JOB, "none")          # stopped without finishing: card closes
+    await later(seconds=20)
+    assert hass.states.get(PHASE).state == "none"
+    assert _cleared(washer).count("live_washer_running") == 1
+    await later(minutes=2)
+    assert _cleared(washer).count("live_washer_running") == 2, "sent again after 2 min"
+    await later(minutes=8)
+    assert _cleared(washer).count("live_washer_running") == 3, "and after 10 min"
+    await later(minutes=30)
+    assert _cleared(washer).count("live_washer_running") == 3, "then it stops"
