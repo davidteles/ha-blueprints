@@ -2,6 +2,17 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/); each entry links to its full release notes on GitHub, which also say how each change was tested.
 
+## [1.20.1] — 2026-12-01
+
+Live Activities: a missed close no longer leaves a card on the lock screen ([#51](https://github.com/davidteles/ha-blueprints/pull/51)).
+
+- **Close sent again:** the robot vacuum, appliance (washer/dryer) and EV charging Live Activities send every close again 2 and 10 minutes after a phase change. iPhones sometimes miss a close and keep a finished card for hours; closing a card that is already gone does nothing.
+- **Never the card that's showing:** only the cards of earlier phases are closed again, and a new phase within those minutes cancels the resend.
+- Tests: a first test file for the appliance blueprint plus resend cases for all three (150 tests).
+- CI: pip downloads are cached between runs ([#50](https://github.com/davidteles/ha-blueprints/pull/50)).
+
+_Upgrading:_ re-import the three Live Activity blueprints. No new inputs.
+
 ## [1.20.0] — 2026-11-30
 
 Three home features, now in the blueprints.
@@ -242,6 +253,7 @@ Live Activities, forgotten phone, backup pause.
 - **Shopping:** buy-again ranking, add without duplicates (script), shopping list by voice.
 - **Small helpers:** pause an appliance while a window is open, alert that clears itself.
 
+[1.20.1]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.20.1
 [1.20.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.20.0
 [1.19.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.19.0
 [1.18.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.18.0
