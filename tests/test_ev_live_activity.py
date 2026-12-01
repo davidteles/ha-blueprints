@@ -129,3 +129,17 @@ async def test_resend_keeps_the_charging_card(hass, ev, later):
     await later(minutes=11)
     assert "live_car_charging" not in _cleared(ev)
     assert {"live_car_plugged", "live_car_charged"} <= set(_cleared(ev))
+
+
+async def test_resend_is_best_effort_a_reload_drops_it(hass, ev, later):
+    """A reload or restart before the 2-min resend drops both resends (best effort)."""
+    hass.states.async_set(STATE, "charging")
+    await later(seconds=20)
+    hass.states.async_set(STATE, "connect_cable")
+    await later(seconds=30)
+    assert _cleared(ev).count("live_car_charging") == 1
+    for svc in ("turn_off", "turn_on"):
+        await hass.services.async_call("automation", svc, {"entity_id": "automation.test_ev_charging_live_activity"}, blocking=True)
+    await later(minutes=2)
+    await later(minutes=8)
+    assert _cleared(ev).count("live_car_charging") == 1, "no resend after a reload"

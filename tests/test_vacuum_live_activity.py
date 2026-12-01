@@ -140,3 +140,24 @@ async def test_a_new_clean_cancels_the_resend(hass, robot, later):
     await later(seconds=20)
     await later(minutes=11)
     assert _cleared(robot).count(TAG) == 1, "the new clean's card is not closed"
+
+
+async def _reload(hass, entity_id):
+    """Same effect on 'for:' waits as a reload or restart: the triggers are detached."""
+    await hass.services.async_call("automation", "turn_off", {"entity_id": entity_id}, blocking=True)
+    await hass.services.async_call("automation", "turn_on", {"entity_id": entity_id}, blocking=True)
+
+
+async def test_resend_is_best_effort_a_reload_drops_it(hass, robot, later):
+    """The 2/10-min resends are 'for:' waits: a reload or restart before they are due
+    drops them (documented as best effort). The first close was already sent."""
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    hass.states.async_set(VAC, "docked")
+    await later(seconds=20)
+    await later(minutes=31)
+    assert _cleared(robot).count(TAG) == 1
+    await _reload(hass, "automation.test_robot_vacuum_live_activity")
+    await later(minutes=2)
+    await later(minutes=8)
+    assert _cleared(robot).count(TAG) == 1, "no resend after a reload"
