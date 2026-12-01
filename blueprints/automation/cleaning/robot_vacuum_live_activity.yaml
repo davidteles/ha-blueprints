@@ -31,6 +31,11 @@ blueprint:
 
     **Create first:** a **Text helper** (max 20 characters) for the phase, e.g.
     "Vacuum live phase", and optionally one with max 255 for the learning.
+
+
+    **A close that doesn't arrive:** iPhones sometimes miss the message that
+    closes a card and keep it on the lock screen for hours. Every close is sent
+    again 2 and 10 minutes later (never for the card that is showing now).
   domain: automation
   source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/cleaning/robot_vacuum_live_activity.yaml
   input:
@@ -185,6 +190,19 @@ triggers:
     entity_id: !input error_text
     not_to: [unknown, unavailable]
     id: problem
+  - alias: >-
+      A few minutes after the card changed: send the closes again (iPhones
+      sometimes miss a close and keep a finished card for hours)
+    trigger: state
+    entity_id: !input phase_helper
+    to: ~
+    for: { minutes: 2 }
+    id: reclose
+  - trigger: state
+    entity_id: !input phase_helper
+    to: ~
+    for: { minutes: 10 }
+    id: reclose
   - alias: '"Hide until done" switched on'
     trigger: state
     entity_id: !input hide_switch
@@ -211,6 +229,22 @@ actions:
                 message: clear_notification
                 data: { tag: "{{ repeat.item }}" }
       - stop: Card hidden on this phone
+  - alias: >-
+      Close sent again, 2 and 10 min after a phase change: every card except
+      the one for the current phase (closing a card that is already gone does nothing)
+    if:
+      - condition: template
+        value_template: "{{ trigger.id == 'reclose' }}"
+    then:
+      - repeat:
+          for_each: "{{ ([] if phase in shown and not hidden else [tag]) + old_tags }}"
+          sequence:
+            - action: "{{ notify_action }}"
+              continue_on_error: true
+              data:
+                message: clear_notification
+                data: { tag: "{{ repeat.item }}" }
+      - stop: Closes sent again
   - alias: The job is over (finished card timed out, or stuck) → close the card
     if:
       - condition: template
