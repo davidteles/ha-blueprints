@@ -34,8 +34,11 @@ blueprint:
 
 
     **A close that doesn't arrive:** iPhones sometimes miss the message that
-    closes a card and keep it on the lock screen for hours. Every close is sent
-    again 2 and 10 minutes later (never for the card that is showing now).
+    closes a card and keep it on the lock screen for hours. As a best effort,
+    every close is sent again 2 and 10 minutes later (never for the card that is
+    showing now). A Home Assistant restart or automation reload within those
+    minutes skips the resends, and a phone that misses every message can still
+    keep a card.
   domain: automation
   source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/cleaning/robot_vacuum_live_activity.yaml
   input:

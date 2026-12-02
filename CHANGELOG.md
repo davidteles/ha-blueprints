@@ -2,6 +2,11 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/); each entry links to its full release notes on GitHub, which also say how each change was tested.
 
+## [Unreleased]
+
+- **Live Activity resend is best effort:** the robot vacuum, appliance and EV charging descriptions now say so. The 2- and 10-minute resends are skipped if Home Assistant restarts or automations reload within those minutes, and a phone that misses every message can still keep a card (1.20.1 said a missed close no longer leaves a card). No change in behavior.
+- Tests: a reload before the first resend drops both resends, for all three blueprints.
+
 ## [1.20.1] — 2026-12-01
 
 Live Activities: a missed close no longer leaves a card on the lock screen ([#51](https://github.com/davidteles/ha-blueprints/pull/51)).

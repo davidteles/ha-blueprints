@@ -47,3 +47,18 @@ async def test_close_is_sent_again_after_2_and_10_minutes(hass, washer, later):
     assert _cleared(washer).count("live_washer_running") == 3, "and after 10 min"
     await later(minutes=30)
     assert _cleared(washer).count("live_washer_running") == 3, "then it stops"
+
+
+async def test_resend_is_best_effort_a_reload_drops_it(hass, washer, later):
+    """A reload or restart before the 2-min resend drops both resends (best effort)."""
+    hass.states.async_set(JOB, "wash")
+    await later(seconds=20)
+    hass.states.async_set(JOB, "none")
+    await later(seconds=20)
+    assert _cleared(washer).count("live_washer_running") == 1
+    for svc in ("turn_off", "turn_on"):
+        await hass.services.async_call("automation", svc, {"entity_id": "automation.test_appliance_live_activity"}, blocking=True)
+    await later(minutes=2)
+    await later(minutes=8)
+    assert _cleared(washer).count("live_washer_running") == 1, "no resend after a reload"
+    assert hass.states.get(PHASE).state == "none", "phase helper kept"
