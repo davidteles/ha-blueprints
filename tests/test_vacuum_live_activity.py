@@ -161,3 +161,36 @@ async def test_resend_is_best_effort_a_reload_drops_it(hass, robot, later):
     await later(minutes=2)
     await later(minutes=8)
     assert _cleared(robot).count(TAG) == 1, "no resend after a reload"
+
+
+async def test_reload_between_the_resends_drops_only_the_second(hass, robot, later):
+    """Restart/reload after the 2-min resend: the 10-min one is lost, nothing more is sent."""
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    hass.states.async_set(VAC, "docked")
+    await later(seconds=20)
+    await later(minutes=31)
+    await later(minutes=2)
+    assert _cleared(robot).count(TAG) == 2
+    await _reload(hass, "automation.test_robot_vacuum_live_activity")
+    await later(minutes=8)
+    await later(minutes=30)
+    assert _cleared(robot).count(TAG) == 2, "bounded: the 10-min resend is gone, nothing replaces it"
+
+
+async def test_new_clean_between_the_resends_keeps_its_card(hass, robot, later):
+    """Same tag reused by the next job while the 10-min resend is still pending."""
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    hass.states.async_set(VAC, "docked")
+    await later(seconds=20)
+    await later(minutes=31)
+    await later(minutes=2)
+    assert _cleared(robot).count(TAG) == 2
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    assert _cards(robot)[-1].data["data"]["tag"] == TAG
+    for _ in range(3):
+        await later(minutes=5)
+    assert _cleared(robot).count(TAG) == 2, "the new clean's card is never closed by the old resend"
+    assert hass.states.get(PHASE).state == "cleaning"

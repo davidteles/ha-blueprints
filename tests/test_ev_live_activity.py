@@ -143,3 +143,33 @@ async def test_resend_is_best_effort_a_reload_drops_it(hass, ev, later):
     await later(minutes=2)
     await later(minutes=8)
     assert _cleared(ev).count("live_car_charging") == 1, "no resend after a reload"
+
+
+async def test_reload_between_the_resends_drops_only_the_second(hass, ev, later):
+    hass.states.async_set(STATE, "charging")
+    await later(seconds=20)
+    hass.states.async_set(STATE, "connect_cable")
+    await later(seconds=30)
+    await later(minutes=2)
+    assert _cleared(ev).count("live_car_charging") == 2
+    for svc in ("turn_off", "turn_on"):
+        await hass.services.async_call("automation", svc, {"entity_id": "automation.test_ev_charging_live_activity"}, blocking=True)
+    await later(minutes=8)
+    await later(minutes=30)
+    assert _cleared(ev).count("live_car_charging") == 2, "bounded: the 10-min resend is gone"
+
+
+async def test_new_charge_between_the_resends_keeps_its_card(hass, ev, later):
+    """The next charge reuses live_car_charging while the old 10-min resend is pending."""
+    hass.states.async_set(STATE, "charging")
+    await later(seconds=20)
+    hass.states.async_set(STATE, "connect_cable")
+    await later(seconds=30)
+    await later(minutes=2)
+    assert _cleared(ev).count("live_car_charging") == 2
+    hass.states.async_set(STATE, "charging")
+    await later(seconds=20)
+    assert hass.states.get(PHASE).state == "charging"
+    for _ in range(3):
+        await later(minutes=5)
+    assert _cleared(ev).count("live_car_charging") == 2, "the new charge's card is never closed"
