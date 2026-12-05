@@ -2,6 +2,15 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/); each entry links to its full release notes on GitHub, which also say how each change was tested.
 
+## [Unreleased]
+
+Robot vacuum Live Activity: a long clean that keeps going is no longer called stuck.
+
+- **Stuck means no progress:** while the robot is cleaning, the card now closes as stuck only if the cleaned area hasn't grown for the *Close the card if nothing changes for* time (default 1 hour). Before, any clean longer than that closed the card, so a long clean never got its "finished" card (and with the hide switch on, no end note). Paused, heading home or error still close after that time as before. Without an area sensor nothing changes.
+- Tests: a 90-minute clean with progress ends "finished"; the hide note still comes after a long clean; a clean whose area stops growing for an hour is stuck; a quiet area while docked never marks the next clean; no area sensor still closes after an hour.
+
+_Upgrading:_ re-import the robot vacuum Live Activity blueprint. No new inputs.
+
 ## [1.20.2] — 2026-12-05
 
 Live Activities: the close resend described as best effort ([#53](https://github.com/davidteles/ha-blueprints/pull/53)).
