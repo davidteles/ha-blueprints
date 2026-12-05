@@ -230,3 +230,15 @@ async def test_without_an_area_sensor_an_hour_of_cleaning_still_counts_as_stuck(
     await later(minutes=2)
     assert hass.states.get(PHASE).state == "stale"
     assert TAG in _cleared(notify)
+
+
+async def test_an_unavailable_area_is_not_progress(hass, robot, later):
+    """Area sensor drops out while the robot keeps reporting cleaning: still closes at the stuck time."""
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    hass.states.async_set(AREA, "10", {"unit_of_measurement": "m²"})
+    await later(minutes=30)
+    hass.states.async_set(AREA, "unavailable")
+    await later(minutes=31)
+    assert hass.states.get(PHASE).state == "stale"
+    assert TAG in _cleared(robot)

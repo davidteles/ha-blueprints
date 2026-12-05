@@ -2,6 +2,15 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/); each entry links to its full release notes on GitHub, which also say how each change was tested.
 
+## [Unreleased]
+
+Robot vacuum Live Activity: an area sensor that drops out is not cleaning progress.
+
+- **Unavailable area = no progress:** since 1.20.3, if the area sensor went unavailable while the robot kept reporting "cleaning", the card stayed until the robot docked. It now counts as no progress, so the card closes at the stuck time as before 1.20.3. A short dropout that comes back with the same value can still delay the close by up to the stuck time.
+- Tests: an area that goes unavailable during a frozen clean still closes the card.
+
+_Upgrading:_ re-import the robot vacuum Live Activity blueprint. No new inputs.
+
 ## [1.20.3] — 2026-12-05
 
 Robot vacuum Live Activity: a long clean that keeps going is no longer called stuck ([#55](https://github.com/davidteles/ha-blueprints/pull/55)).

@@ -142,8 +142,9 @@ variables: &live_vars
     {% set d = stuck_after %}{{ (d.get('days', 0) * 86400 + d.get('hours', 0) * 3600 + d.get('minutes', 0) * 60
        + d.get('seconds', 0)) | int if d is mapping else 3600 }}
   area_still: >-
-    {{ has_area and states[area_entity] is not none
-       and (now() - states[area_entity].last_changed).total_seconds() >= stuck_s | int(3600) }}
+    {#- A missing or unavailable area reading is not progress: it counts as still. #}
+    {{ has_area and (states(area_entity) in ['unknown', 'unavailable']
+       or (now() - states[area_entity].last_changed).total_seconds() >= stuck_s | int(3600)) }}
   vac: "{{ states(vac_entity) }}"
   area: "{{ (states(area_entity) | float(0) | round(0) | int) if has_area else 0 }}"
   prev: "{{ states(phase_entity) }}"
