@@ -2,9 +2,9 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/); each entry links to its full release notes on GitHub, which also say how each change was tested.
 
-## [Unreleased]
+## [1.20.4] — 2026-12-05
 
-Robot vacuum Live Activity: an area sensor that drops out is not cleaning progress.
+Robot vacuum Live Activity: an area sensor that drops out is not cleaning progress ([#57](https://github.com/davidteles/ha-blueprints/pull/57)).
 
 - **Unavailable area = no progress:** since 1.20.3, if the area sensor went unavailable while the robot kept reporting "cleaning", the card stayed until the robot docked. It now counts as no progress, so the card closes at the stuck time as before 1.20.3. A short dropout that comes back with the same value can still delay the close by up to the stuck time.
 - Tests: an area that goes unavailable during a frozen clean still closes the card.
@@ -280,6 +280,7 @@ Live Activities, forgotten phone, backup pause.
 - **Shopping:** buy-again ranking, add without duplicates (script), shopping list by voice.
 - **Small helpers:** pause an appliance while a window is open, alert that clears itself.
 
+[1.20.4]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.20.4
 [1.20.3]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.20.3
 [1.20.2]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.20.2
 [1.20.1]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.20.1
