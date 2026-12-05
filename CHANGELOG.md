@@ -2,10 +2,14 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/); each entry links to its full release notes on GitHub, which also say how each change was tested.
 
-## [Unreleased]
+## [1.20.2] — 2026-12-05
+
+Live Activities: the close resend described as best effort ([#53](https://github.com/davidteles/ha-blueprints/pull/53)).
 
 - **Live Activity resend is best effort:** the robot vacuum, appliance and EV charging descriptions now say so. The 2- and 10-minute resends are skipped if Home Assistant restarts or automations reload within those minutes, and a phone that misses every message can still keep a card (1.20.1 said a missed close no longer leaves a card). No change in behavior.
 - Tests: a reload before the first resend drops both resends, for all three blueprints.
+
+_Upgrading:_ optional; re-import the three Live Activity blueprints to get the corrected description. Nothing else changes.
 
 ## [1.20.1] — 2026-12-01
 
@@ -258,6 +262,7 @@ Live Activities, forgotten phone, backup pause.
 - **Shopping:** buy-again ranking, add without duplicates (script), shopping list by voice.
 - **Small helpers:** pause an appliance while a window is open, alert that clears itself.
 
+[1.20.2]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.20.2
 [1.20.1]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.20.1
 [1.20.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.20.0
 [1.19.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.19.0
