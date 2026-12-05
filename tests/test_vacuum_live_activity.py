@@ -161,3 +161,72 @@ async def test_resend_is_best_effort_a_reload_drops_it(hass, robot, later):
     await later(minutes=2)
     await later(minutes=8)
     assert _cleared(robot).count(TAG) == 1, "no resend after a reload"
+
+
+async def test_a_long_clean_that_keeps_going_still_ends_finished(hass, robot, later):
+    """5 Dec 2026 at home: a 64-min clean was called stuck at 60 min, so no 'finished' card."""
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    for m in range(1, 46):
+        hass.states.async_set(AREA, str(m), {"unit_of_measurement": "m²"})
+        await later(minutes=2)
+    assert hass.states.get(PHASE).state == "cleaning", "90 min of progress is not stuck"
+    assert TAG not in _cleared(robot)
+    hass.states.async_set(VAC, "docked")
+    await later(seconds=20)
+    assert _cards(robot)[-1].data["title"] == "✅ Robot finished"
+    assert hass.states.get(PHASE).state == "done"
+
+
+async def test_cleaning_with_no_progress_for_an_hour_is_stuck(hass, robot, later):
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    for m in range(1, 11):
+        hass.states.async_set(AREA, str(m), {"unit_of_measurement": "m²"})
+        await later(minutes=2)
+    await later(minutes=61)          # still "cleaning", area frozen at 10 m²
+    assert hass.states.get(PHASE).state == "stale"
+    assert TAG in _cleared(robot)
+
+
+async def test_area_quiet_after_the_clean_never_marks_the_next_one_stale(hass, robot, later):
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    hass.states.async_set(AREA, "12", {"unit_of_measurement": "m²"})
+    await later(seconds=20)
+    hass.states.async_set(VAC, "docked")
+    await later(minutes=90)          # area unchanged for an hour while docked
+    assert hass.states.get(PHASE).state == "none"
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    assert hass.states.get(PHASE).state == "cleaning"
+    assert _cards(robot)[-1].data["title"] == "🧹 Robot is cleaning"
+
+
+async def test_hide_still_gets_its_one_note_after_a_long_clean(hass, robot, later):
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    await hass.services.async_call("input_boolean", "turn_on", {"entity_id": HIDE}, blocking=True)
+    for m in range(1, 34):
+        hass.states.async_set(AREA, str(m), {"unit_of_measurement": "m²"})
+        await later(minutes=2)
+    before = len(_cards(robot))
+    hass.states.async_set(VAC, "docked")
+    await later(seconds=1)
+    new = _cards(robot)[before:]
+    assert len(new) == 1 and new[0].data["data"]["tag"] == "live_robot_hidden_done"
+
+
+async def test_without_an_area_sensor_an_hour_of_cleaning_still_counts_as_stuck(
+        hass, load_blueprint, helpers, notify, later):
+    await helpers(texts=["robot_phase"])
+    hass.states.async_set(VAC, "docked")
+    await load_blueprint("cleaning/robot_vacuum_live_activity.yaml", {
+        "vacuum": VAC, "phase_helper": PHASE, "name": "Robot", "notify_action": "notify.phone"})
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    await later(minutes=59)
+    assert hass.states.get(PHASE).state == "cleaning"
+    await later(minutes=2)
+    assert hass.states.get(PHASE).state == "stale"
+    assert TAG in _cleared(notify)

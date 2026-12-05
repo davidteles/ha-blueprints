@@ -14,9 +14,11 @@ blueprint:
 
 
     **⚠️ Stuck?** The "needs help" card can say what's wrong (from an error
-    text entity), and if the robot stays cleaning, paused, heading home or
-    stuck for an hour without any change, the card closes by itself so it
-    doesn't sit on the lock screen for hours. Keep your normal error alerts
+    text entity), and if the robot stays paused, heading home or stuck for an
+    hour without any change, or keeps "cleaning" while the cleaned area stops
+    growing for an hour, the card closes by itself so it doesn't sit on the
+    lock screen for hours. A long clean that keeps making progress keeps its
+    card and still ends with "finished". Keep your normal error alerts
     for that case. Live Activities can't have buttons; for *pause / continue*,
     tap the card to open a dashboard, or use the *Robot vacuum: pause or
     continue* script blueprint in a widget.
@@ -79,7 +81,10 @@ blueprint:
       selector: { entity: { domain: [sensor, input_text] } }
     stuck_after:
       name: Close the card if nothing changes for
-      description: The robot stays cleaning, paused, heading home or stuck this long.
+      description: >-
+        The robot stays paused, heading home or stuck this long, or (with an
+        area sensor) keeps cleaning while the area doesn't grow for this long.
+        Without an area sensor, a clean this long also counts as stuck.
       default: { minutes: 60 }
       selector: { duration: {} }
     phase_helper:
@@ -132,6 +137,13 @@ variables: &live_vars
   hide_entity: !input hide_switch
   hidden: "{{ hide_entity not in ['', none, []] and is_state(hide_entity, 'on') }}"
   has_area: "{{ area_entity not in ['', none, []] }}"
+  stuck_after: !input stuck_after
+  stuck_s: >-
+    {% set d = stuck_after %}{{ (d.get('days', 0) * 86400 + d.get('hours', 0) * 3600 + d.get('minutes', 0) * 60
+       + d.get('seconds', 0)) | int if d is mapping else 3600 }}
+  area_still: >-
+    {{ has_area and states[area_entity] is not none
+       and (now() - states[area_entity].last_changed).total_seconds() >= stuck_s | int(3600) }}
   vac: "{{ states(vac_entity) }}"
   area: "{{ (states(area_entity) | float(0) | round(0) | int) if has_area else 0 }}"
   prev: "{{ states(phase_entity) }}"
@@ -153,7 +165,10 @@ variables: &live_vars
     {% if trigger.id == 'close' %}none
     {#- Stuck for too long: close the card and keep it closed until the robot is
         back on its dock, so it can't come back. #}
-    {% elif trigger.id == 'stuck' %}stale
+    {#- While cleaning, "stuck" means the cleaned area stopped growing: a long clean
+        that keeps making progress is not stuck (it must still end with "finished"). #}
+    {% elif trigger.id == 'stuck' and (vac != 'cleaning' or not has_area or area_still) %}stale
+    {% elif trigger.id == 'stuck_area' and vac == 'cleaning' %}stale
     {% elif prev == 'stale' and vac not in ['docked', 'idle'] %}stale
     {#- An error only counts during a clean: lifting the robot off its dock to
         clean it reports "error" for a few seconds, which must not look like a job. #}
@@ -189,6 +204,12 @@ triggers:
     to: [cleaning, returning, paused, error]
     for: !input stuck_after
     id: stuck
+  - alias: The cleaned area stopped growing (only counts while cleaning)
+    trigger: state
+    entity_id: !input area
+    not_to: [unknown, unavailable]
+    for: !input stuck_after
+    id: stuck_area
   - trigger: state
     entity_id: !input error_text
     not_to: [unknown, unavailable]
