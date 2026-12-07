@@ -23,6 +23,16 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture
+def expected_lingering_timers() -> bool:
+    """Scenario tests end with automations still waiting ('for:' triggers, delays).
+
+    Since pytest-homeassistant-custom-component 0.13.317 a timer left at teardown
+    fails the test; here it is expected, so it is only logged.
+    """
+    return True
+
+
+@pytest.fixture
 async def load_blueprint(hass: HomeAssistant):
     async def _load(path: str, inputs: dict, domain: str = "automation") -> None:
         target = Path(hass.config.path("blueprints", domain, "test", Path(path).name))

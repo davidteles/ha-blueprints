@@ -12,6 +12,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import async_mock_service
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 LIMIT, CAP, V = 28.5, 20, 230
 HOUSE, CHARGER = "sensor.house_power", "sensor.charger_power"
@@ -48,10 +49,14 @@ class Sim:
             attrs = {"device_class": "power", "unit_of_measurement": self.unit}
             if self.pf is not None:
                 s.async_set(HOUSE_PF, str(self.pf), {"device_class": "power_factor"})
-            if not self.skew or self.t == 0 or (self.t // 5) % 2 == 0:
-                s.async_set(HOUSE, str(round((self.load(self.t) + self.amps) * V * frac / scale, 4)), attrs)
+            # Charger first, then house: the balancer starts as soon as a meter's state
+            # changes (newer Home Assistant runs it before the next reading arrives), and a
+            # charger reading that hasn't changed fires no trigger. With the house last,
+            # a change in the house load is seen together with this round's charger reading.
             if not self.skew or self.t == 0 or (self.t // 5) % 2 == 1:
                 s.async_set(CHARGER, str(round(self.amps * V / scale, 4)), attrs)
+            if not self.skew or self.t == 0 or (self.t // 5) % 2 == 0:
+                s.async_set(HOUSE, str(round((self.load(self.t) + self.amps) * V * frac / scale, 4)), attrs)
 
     def react(self, calls):
         sets, offs, ons = calls
@@ -109,17 +114,31 @@ class Sim:
         return json.loads(self.hass.states.get(MEMORY).state)
 
 
+# The setup readings are dated this many seconds back, so they never pair with the
+# simulation's first reading (pairing window: 2 s). Newer Home Assistant (seen on
+# 2026.10, not on 2026.2) starts an automation as soon as its trigger fires, so the
+# first meter reading would otherwise be paired with the other meter's setup "0" from
+# the same frozen instant, and the balancer would pause at once.
+SETUP_AGE = 60
+
+
+def setup_time() -> float:
+    return dt_util.utcnow().timestamp() - SETUP_AGE
+
+
 async def setup_balancer(hass, load_blueprint, helpers, unit="W", **extra):
     await helpers(texts=["balancer"])
     calls = (async_mock_service(hass, "number", "set_value"),
              async_mock_service(hass, "switch", "turn_off"),
              async_mock_service(hass, "switch", "turn_on"))
+    async_mock_service(hass, "logbook", "log")  # the balancer logs each pause/resume
     hass.states.async_set(STATUS, "Charging")
     hass.states.async_set(CURRENT, str(CAP), {"min": 6, "max": CAP})
     # The meters start in the unit the test uses: a "0 W" left over from setup is a valid
     # reading, and on a slow runner the balancer could act on it before the test starts.
-    hass.states.async_set(HOUSE, "0", {"device_class": "power", "unit_of_measurement": unit})
-    hass.states.async_set(CHARGER, "0", {"device_class": "power", "unit_of_measurement": unit})
+    # They are dated a minute back (see SETUP_AGE).
+    hass.states.async_set(HOUSE, "0", {"device_class": "power", "unit_of_measurement": unit}, timestamp=setup_time())
+    hass.states.async_set(CHARGER, "0", {"device_class": "power", "unit_of_measurement": unit}, timestamp=setup_time())
     await load_blueprint("car/ev_charger_load_balancer.yaml", {
         "house_power": HOUSE, "charger_power": CHARGER, "limit": LIMIT, "charger_current": CURRENT,
         "status": STATUS, "memory": MEMORY,
@@ -134,10 +153,11 @@ async def balancer(hass: HomeAssistant, load_blueprint, helpers):
     calls = (async_mock_service(hass, "number", "set_value"),
              async_mock_service(hass, "switch", "turn_off"),
              async_mock_service(hass, "switch", "turn_on"))
+    async_mock_service(hass, "logbook", "log")  # the balancer logs each pause/resume
     hass.states.async_set(STATUS, "Charging")
     hass.states.async_set(CURRENT, str(CAP), {"min": 6, "max": CAP})
-    hass.states.async_set(HOUSE, "0", {"device_class": "power", "unit_of_measurement": "W"})
-    hass.states.async_set(CHARGER, "0", {"device_class": "power", "unit_of_measurement": "W"})
+    hass.states.async_set(HOUSE, "0", {"device_class": "power", "unit_of_measurement": "W"}, timestamp=setup_time())
+    hass.states.async_set(CHARGER, "0", {"device_class": "power", "unit_of_measurement": "W"}, timestamp=setup_time())
     await load_blueprint("car/ev_charger_load_balancer.yaml", {
         "house_power": HOUSE, "charger_power": CHARGER, "limit": LIMIT, "charger_current": CURRENT,
         "status": STATUS, "memory": MEMORY,
