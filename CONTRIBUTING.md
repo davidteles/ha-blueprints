@@ -1,5 +1,7 @@
 # Contributing and branching
 
+The full rules for every stage, with and without AI, are in [SDLC.md](SDLC.md).
+
 ## Branching strategy (GitHub flow)
 
 - **`main` is protected and always releasable.** Nothing is pushed to it directly. Every change arrives as a pull request.
@@ -12,6 +14,7 @@
   | `fix/…` | Bug fixes |
   | `docs/…` | Documentation only |
   | `chore/…` | Tooling, CI, housekeeping |
+  | `release/…` | Release pull requests (version bump + `CHANGELOG.md` entry) |
 
 - **Pull requests:**
   - Must pass the checks.
@@ -38,3 +41,10 @@ No personal data, keys, tokens, codes or private hostnames, ever. Screenshots ar
 
 `pip install -r requirements_test.txt && pytest` (Python 3.13) runs the real blueprint files in a test Home Assistant: devices are plain states, every service call and notification is recorded, and timers are moved forward. The three *Start here* blueprints are covered: normal run, manual override, unavailable input, duplicate events and the cases that make each one different. Add a scenario when you change one of them, or when a bug report shows a case that isn't covered.
 
+## Working with AI agents
+
+AI coding agents (Claude Code) follow the same rules, plus the agent rules in [SDLC.md](SDLC.md) (section 3) and [CLAUDE.md](CLAUDE.md):
+
+- Only the owner merges, releases, deletes or makes anything public. An agent never approves or merges a pull request.
+- Commits an agent wrote end with a `Co-Authored-By: Claude …` line, and its pull request bodies end with the "Generated with Claude Code" line.
+- An agent's "tests pass" or "released" is checked (CI, the tag), not taken on its word.
