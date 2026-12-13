@@ -1,0 +1,221 @@
+blueprint:
+  name: Alarm intruder response (lights, voice, cameras, then back to normal)
+  description: >-
+    When your alarm panel goes to **triggered**, the house makes itself hard
+    to hide in: the lights you pick flash a few times and then stay on at full
+    brightness, a speaker says what you want (loud), and cameras start
+    recording clips. When someone disarms the alarm (with the code, the app or
+    a keypad), every light goes back to exactly how it was before.
+
+
+    Works with any alarm_control_panel: Alarmo, a manual alarm, a cloud
+    alarm. The siren is still your alarm's job; this adds to it.
+
+
+    **Lights:** their state before the alarm is saved once (a scene snapshot),
+    so a second trigger before disarming doesn't save the "all on" state.
+    **Voice:** one message right away, an optional second one after a delay
+    (for example "Help is on the way"). Use one speaker you trust to be heard
+    inside, at a volume you have tested. **Cameras:** each camera records one
+    clip into the folder you choose; that folder must be listed in
+    `allowlist_external_dirs` in configuration.yaml (/media usually is).
+
+
+    This adds to a monitored alarm system; it doesn't replace one. It only
+    works while Home Assistant, your network and the devices are up.
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/safety/alarm_intruder_response.yaml
+  input:
+    alarm:
+      name: Alarm panel
+      selector: { entity: { domain: alarm_control_panel } }
+    lights_section:
+      name: Lights
+      input:
+        lights:
+          name: Lights to flash and turn on
+          description: Saved first and put back after disarming.
+          default: []
+          selector: { entity: { domain: light, multiple: true } }
+        flashes:
+          name: Number of flashes
+          default: 3
+          selector: { number: { min: 0, max: 10 } }
+    voice_section:
+      name: Voice
+      input:
+        tts:
+          name: Text-to-speech engine (optional)
+          default: []
+          selector: { entity: { domain: tts } }
+        speaker:
+          name: Speaker (optional)
+          default: []
+          selector: { entity: { domain: media_player } }
+        volume:
+          name: Volume
+          default: 100
+          selector: { number: { min: 10, max: 100, unit_of_measurement: "%" } }
+        message:
+          name: Message when the alarm goes off
+          default: Warning! The alarm has been triggered. Leave the house now.
+          selector: { text: { multiline: true } }
+        recording_message:
+          name: Extra message when cameras are recording (optional)
+          description: Said right after the first message, only if cameras are set.
+          default: Cameras are recording.
+          selector: { text: {} }
+        follow_up_message:
+          name: Second message (optional)
+          description: Leave empty for none.
+          default: ""
+          selector: { text: { multiline: true } }
+        follow_up_delay:
+          name: Say the second message after
+          default: 60
+          selector: { number: { min: 10, max: 600, unit_of_measurement: s } }
+    cameras_section:
+      name: Cameras
+      input:
+        cameras:
+          name: Cameras that record a clip (optional)
+          default: []
+          selector: { entity: { domain: camera, multiple: true } }
+        folder:
+          name: Folder for the clips
+          default: /media/alarm
+          selector: { text: {} }
+        clip_seconds:
+          name: Clip length
+          default: 30
+          selector: { number: { min: 5, max: 300, unit_of_measurement: s } }
+    notify_action:
+      name: Notification action (optional)
+      description: e.g. notify.mobile_app_your_phone. Leave empty for none.
+      default: ""
+      selector: { text: {} }
+
+# A disarm restarts the run: flashing and the second message stop, and the lights go back.
+mode: restart
+
+variables:
+  lights: !input lights
+  flashes: !input flashes
+  tts_entity: !input tts
+  speaker: !input speaker
+  volume: !input volume
+  message: !input message
+  recording_message: !input recording_message
+  follow_up_message: !input follow_up_message
+  follow_up_delay: !input follow_up_delay
+  cameras: !input cameras
+  folder: !input folder
+  clip_seconds: !input clip_seconds
+  notify_action: !input notify_action
+  scene_id: "alarm_lights_before_{{ this.entity_id.split('.')[1] }}"
+  has_snapshot: "{{ ('scene.' ~ scene_id) in (states.scene | map(attribute='entity_id') | list) }}"
+  can_speak: "{{ tts_entity | length > 0 and speaker | length > 0 }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input alarm
+    to: triggered
+    id: triggered
+  - trigger: state
+    entity_id: !input alarm
+    to: disarmed
+    id: disarmed
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: triggered
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ lights | length > 0 and not has_snapshot }}"
+            then:
+              - action: scene.create
+                data:
+                  scene_id: "{{ scene_id }}"
+                  snapshot_entities: "{{ lights }}"
+                continue_on_error: true
+          - if:
+              - condition: template
+                value_template: "{{ notify_action | length > 0 }}"
+            then:
+              - action: "{{ notify_action }}"
+                continue_on_error: true
+                data:
+                  title: 🚨 Alarm triggered
+                  message: "{{ trigger.to_state.name }} went off at {{ now().strftime('%H:%M') }}."
+          - parallel:
+              - sequence:
+                  - variables:
+                      stamp: "{{ now().strftime('%Y-%m-%d_%H-%M-%S') }}"
+                  - repeat:
+                      for_each: "{{ cameras }}"
+                      sequence:
+                        - action: camera.record
+                          target: { entity_id: "{{ repeat.item }}" }
+                          data:
+                            filename: "{{ folder }}/{{ stamp }}_{{ repeat.item.split('.')[1] }}.mp4"
+                            duration: "{{ clip_seconds | int }}"
+                          continue_on_error: true
+              - sequence:
+                  - condition: template
+                    value_template: "{{ lights | length > 0 }}"
+                  - repeat:
+                      count: "{{ flashes | int }}"
+                      sequence:
+                        - action: light.turn_on
+                          target: { entity_id: "{{ lights }}" }
+                          data: { brightness_pct: 100, transition: 0 }
+                          continue_on_error: true
+                        - delay: { milliseconds: 1200 }
+                        - action: light.turn_off
+                          target: { entity_id: "{{ lights }}" }
+                          data: { transition: 0 }
+                          continue_on_error: true
+                        - delay: { seconds: 1 }
+                  - action: light.turn_on
+                    target: { entity_id: "{{ lights }}" }
+                    data: { brightness_pct: 100 }
+                    continue_on_error: true
+              - sequence:
+                  - condition: template
+                    value_template: "{{ can_speak }}"
+                  - action: media_player.volume_set
+                    target: { entity_id: "{{ speaker }}" }
+                    data: { volume_level: "{{ (volume | float / 100) | round(2) }}" }
+                    continue_on_error: true
+                  - action: tts.speak
+                    target: { entity_id: "{{ tts_entity }}" }
+                    data:
+                      media_player_entity_id: "{{ speaker }}"
+                      message: >-
+                        {{ message }}{{ (' ' ~ recording_message) if cameras | length > 0 and recording_message | length > 0 else '' }}
+                    continue_on_error: true
+                  - condition: template
+                    value_template: "{{ follow_up_message | length > 0 }}"
+                  - delay: { seconds: "{{ follow_up_delay | int }}" }
+                  - action: tts.speak
+                    target: { entity_id: "{{ tts_entity }}" }
+                    data:
+                      media_player_entity_id: "{{ speaker }}"
+                      message: "{{ follow_up_message }}"
+                    continue_on_error: true
+      - conditions:
+          - condition: trigger
+            id: disarmed
+          - condition: template
+            value_template: "{{ has_snapshot }}"
+        sequence:
+          - action: scene.turn_on
+            target: { entity_id: "scene.{{ scene_id }}" }
+            continue_on_error: true
+          - delay: { seconds: 2 }
+          - action: scene.delete
+            target: { entity_id: "scene.{{ scene_id }}" }
+            continue_on_error: true
