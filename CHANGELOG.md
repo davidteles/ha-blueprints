@@ -2,6 +2,18 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/); each entry links to its full release notes on GitHub, which also say how each change was tested.
 
+## [1.21.0] — 2026-12-13
+
+New: alarm intruder response ([#65](https://github.com/davidteles/ha-blueprints/pull/65)), plus a 2FA warning on the reload blueprints ([#64](https://github.com/davidteles/ha-blueprints/pull/64)).
+
+- **Alarm intruder response (new, Safety):** when any alarm panel goes to *triggered*, the lights you pick are saved, flash a few times and then stay on at full brightness. One speaker says your message, and an optional second message follows after a delay. Each camera records a clip, and an optional notification is sent. Disarming puts every light back as it was and stops the flashing and the second message. A second trigger before disarming keeps the first saved state. Voice, cameras and notification are optional.
+- **Reload blueprints: not for logins with 2FA codes:** both *Reload a cloud integration that has gone mostly offline* and *Reload an integration when one entity freezes* now say not to use them with iCloud and similar accounts. Each reload is a new login, and the phone can get a new code every time. Only the description changes.
+- **Tests no longer depend on the time of day:** the drying-rack tests start at a fixed morning time. Before, runs started after noon in the test time zone failed ([#66](https://github.com/davidteles/ha-blueprints/pull/66)). A new test covers a load hung after the cutoff.
+- **Housekeeping:** SDLC rules and an AI-agent guide ([#59](https://github.com/davidteles/ha-blueprints/pull/59), [#63](https://github.com/davidteles/ha-blueprints/pull/63)). Dependabot keeps the GitHub Actions current ([#60](https://github.com/davidteles/ha-blueprints/pull/60)). The scenario tests run on Python 3.14 ([#62](https://github.com/davidteles/ha-blueprints/pull/62)).
+- Tests: 160 scenario tests, 8 of them new for the intruder response. The intruder response also ran in a real Home Assistant with a fake alarm panel and fake lights (triggered and disarmed paths). Voice and cameras are covered by scenario tests only.
+
+_Upgrading:_ import the new blueprint if you want it. Re-importing the two reload blueprints is optional and only updates their description. No other blueprint changes.
+
 ## [1.20.4] — 2026-12-05
 
 Robot vacuum Live Activity: an area sensor that drops out is not cleaning progress ([#57](https://github.com/davidteles/ha-blueprints/pull/57)).
