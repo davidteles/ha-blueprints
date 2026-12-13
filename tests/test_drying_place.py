@@ -30,7 +30,10 @@ def rack_inputs():
 
 
 @pytest.fixture
-async def rack(hass: HomeAssistant, load_blueprint, helpers, notify, rack_inputs):
+async def rack(hass: HomeAssistant, load_blueprint, helpers, notify, rack_inputs, freezer):
+    # A fixed morning start: hung before the 12:00 cutoff, so the 20:00 reminder is the same day.
+    # With the real clock, runs started after noon (test time zone) put it 32 h away and failed.
+    freezer.move_to("2026-11-30 09:00:00-08:00")
     await helpers(booleans=["laundry_waiting", "on_rack", "rain_alert"], datetimes=["reminder_at", "hung_at"])
     assert await async_setup_component(hass, "input_select", {"input_select": {
         "drying_place": {"options": ["Not set", "Indoors", "Outside", "Not hung"]}}})
@@ -230,3 +233,12 @@ async def test_rain_later_today_does_not_warn_yet(hass, rack, later):
     await later(minutes=5)
     await hass.async_block_till_done()
     assert hass.states.get(ALERT).state == "off" and not rack["alex"]
+
+
+async def test_hung_after_the_cutoff_reminds_the_next_evening(hass, rack, later, freezer):
+    freezer.move_to("2026-11-30 13:00:00-08:00")  # after the 12:00 cutoff
+    await _hang(hass, "Outside")
+    await later(hours=30)  # next day 19:00: not yet
+    assert not [c for c in rack["rack_notify"] if c.data.get("title") == "👕 Laundry on the drying rack"]
+    await later(hours=1, minutes=5)  # next day 20:05
+    assert _btn(rack["rack_notify"], "LAUNDRY_RACK_DONE")
