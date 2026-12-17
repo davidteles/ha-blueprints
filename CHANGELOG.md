@@ -2,6 +2,15 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/); each entry links to its full release notes on GitHub, which also say how each change was tested.
 
+## [1.22.0] — 2026-12-17
+
+New: a notification style dropdown for the EV charging and robot vacuum Live Activities ([#68](https://github.com/davidteles/ha-blueprints/pull/68)).
+
+- **Notification style (EV charging and robot vacuum Live Activities):** a new optional input takes a dropdown helper (input_select or select), so you can change how a job is shown from a dashboard. An option containing "off" sends nothing; closes still go out, so no card is left behind. An option containing "normal" sends an ordinary notification with the same tag, updated in place: quiet until the job finishes, then it alerts once (for the car, outside the quiet hours). Any other option keeps the Live Activity. Changing the dropdown closes the card, and the next update shows in the new style. With the style off, the "hide until done" finish note is skipped too.
+- Tests: 174 scenario tests, 6 of them new: normal and off for each blueprint, and switching style in the middle of a job. Not yet tried with these blueprint files in a real Home Assistant; the same logic runs in the maintainer's home as its own automations.
+
+_Upgrading:_ re-import the EV charging and robot vacuum Live Activity blueprints to get the new input. Without a dropdown, nothing changes. No other blueprint changes.
+
 ## [1.21.0] — 2026-12-13
 
 New: alarm intruder response ([#65](https://github.com/davidteles/ha-blueprints/pull/65)), plus a 2FA warning on the reload blueprints ([#64](https://github.com/davidteles/ha-blueprints/pull/64)).
