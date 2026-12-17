@@ -161,6 +161,19 @@ blueprint:
         notification action, phase helper and switch.
       default: []
       selector: { entity: { domain: input_boolean } }
+    notification_style:
+      name: Notification style dropdown (optional)
+      description: >-
+        A dropdown helper (input_select) to pick how this job is shown, with
+        options such as "Live notifications", "Normal notifications" and "All
+        off". An option containing "off" sends nothing (closes still go out);
+        one containing "normal" sends an ordinary notification instead of a
+        Live Activity, updated in place and quiet except when the job
+        finishes; anything else keeps the Live Activity. Changing it closes
+        the card, and the next update shows in the new style. Empty: always a
+        Live Activity.
+      default: []
+      selector: { entity: { domain: [input_select, select] } }
     notify_action:
       name: Notification action
       description: e.g. notify.mobile_app_your_phone.
@@ -215,6 +228,10 @@ variables: &live_vars
   notify_action: !input notify_action
   hide_entity: !input hide_switch
   hidden: "{{ hide_entity not in ['', none, []] and is_state(hide_entity, 'on') }}"
+  style_entity: !input notification_style
+  style: >-
+    {% set s = (states(style_entity) | lower) if style_entity not in ['', none, []] else '' %}
+    {{ 'off' if 'off' in s else ('normal' if 'normal' in s else 'live') }}
   quiet_start: !input quiet_start
   quiet_end: !input quiet_end
   charging_input: !input charging_values
@@ -302,6 +319,12 @@ triggers:
     entity_id: !input hide_switch
     to: "on"
     id: hide
+  - alias: Notification style changed
+    trigger: state
+    entity_id: !input notification_style
+    not_to: [unknown, unavailable]
+    not_from: [unknown, unavailable]
+    id: style
 
 actions:
   - alias: >-
@@ -323,6 +346,19 @@ actions:
                 message: clear_notification
                 data: { tag: "{{ repeat.item }}" }
       - stop: Card hidden on this phone
+  - alias: Notification style changed → close the card; the steps below show it again in the new style
+    if:
+      - condition: template
+        value_template: "{{ trigger.id == 'style' }}"
+    then:
+      - repeat:
+          for_each: "{{ tags.values() | list }}"
+          sequence:
+            - action: "{{ notify_action }}"
+              continue_on_error: true
+              data:
+                message: clear_notification
+                data: { tag: "{{ repeat.item }}" }
   - alias: >-
       Close sent again, 2 and 10 min after a phase change: every card except
       the one for the current phase (closing a card that is already gone does nothing)
@@ -349,10 +385,10 @@ actions:
         data:
           message: clear_notification
           data: { tag: "{{ tags[prev] }}" }
-  - alias: Show the card (skipped while "hide until done" is on)
+  - alias: Show the card (skipped while "hide until done" is on, or the style is "off")
     if:
       - condition: template
-        value_template: "{{ not hidden }}"
+        value_template: "{{ not hidden and style != 'off' }}"
     then:
       - alias: Show the current phase
         if:
@@ -361,30 +397,47 @@ actions:
         then:
           - variables:
               range_text: "{{ (km ~ ' ' ~ km_unit) if km > 0 else '' }}"
-          - action: "{{ notify_action }}"
-            data:
-              title: >-
-                {{ {'waiting': '🔌 ' ~ name ~ ' plugged in', 'charging': '⚡ ' ~ name ~ ' charging', 'charged': '✅ ' ~ name ~ ' charged'}[phase] }}
-              message: >-
-                {% if phase == 'waiting' %}{{ ('Already at ' ~ soc ~ '%') if soc >= target - 1 else ('Waiting to charge · ' ~ soc ~ '% → ' ~ target ~ '%') }}{{ (' · ' ~ range_text) if range_text else '' }}
-                {%- elif phase == 'charging' %}{% if left > 0 %}{{ (left ~ ' min') if left < 60 else ((left // 60) ~ ' h ' ~ '%02d' % (left % 60) ~ ' min') }} left · {{ target }}% at {{ (now() + timedelta(minutes=left)).strftime('%H:%M') }}{% else %}Charging to {{ target }}%{% endif %}{{ (' · ' ~ kw ~ ' kW') if kw > 0 else '' }}{{ (' · ' ~ range_text) if range_text else '' }}
-                {%- else %}{{ soc }}%{{ (' · ' ~ range_text) if range_text else '' }} · unplug when you go{% endif %}
-              data:
-                tag: "{{ tags[phase] }}"
-                live_update: true
-                silent: "{{ phase != 'charged' or phase == prev or quiet }}"
-                progress: "{{ soc }}"
-                progress_max: "{{ [target, soc, 1] | max }}"
-                critical_text: "{{ soc }}%"
-                notification_icon: "{{ 'mdi:ev-plug-type2' if phase == 'waiting' else 'mdi:car-electric' }}"
-                notification_icon_color: "{{ '#FF9800' if phase == 'waiting' else '#4CAF50' }}"
-                progress_bar_color: "{{ '#FF9800' if phase == 'waiting' else '#4CAF50' }}"
-                url: "{{ url }}"
+          - variables:
+              card_title: >-
+                  {{ {'waiting': '🔌 ' ~ name ~ ' plugged in', 'charging': '⚡ ' ~ name ~ ' charging', 'charged': '✅ ' ~ name ~ ' charged'}[phase] }}
+              card_message: >-
+                  {% if phase == 'waiting' %}{{ ('Already at ' ~ soc ~ '%') if soc >= target - 1 else ('Waiting to charge · ' ~ soc ~ '% → ' ~ target ~ '%') }}{{ (' · ' ~ range_text) if range_text else '' }}
+                  {%- elif phase == 'charging' %}{% if left > 0 %}{{ (left ~ ' min') if left < 60 else ((left // 60) ~ ' h ' ~ '%02d' % (left % 60) ~ ' min') }} left · {{ target }}% at {{ (now() + timedelta(minutes=left)).strftime('%H:%M') }}{% else %}Charging to {{ target }}%{% endif %}{{ (' · ' ~ kw ~ ' kW') if kw > 0 else '' }}{{ (' · ' ~ range_text) if range_text else '' }}
+                  {%- else %}{{ soc }}%{{ (' · ' ~ range_text) if range_text else '' }} · unplug when you go{% endif %}
+          - if:
+              - condition: template
+                value_template: "{{ style == 'normal' }}"
+            then:
+              - action: "{{ notify_action }}"
+                data:
+                  title: "{{ card_title }}"
+                  message: "{{ card_message }}"
+                  data:
+                    tag: "{{ tags[phase] }}"
+                    url: "{{ url }}"
+                    push:
+                      interruption-level: "{{ 'active' if phase == 'charged' and prev != 'charged' and not quiet else 'passive' }}"
+            else:
+              - action: "{{ notify_action }}"
+                data:
+                  title: "{{ card_title }}"
+                  message: "{{ card_message }}"
+                  data:
+                    tag: "{{ tags[phase] }}"
+                    live_update: true
+                    silent: "{{ phase != 'charged' or phase == prev or quiet }}"
+                    progress: "{{ soc }}"
+                    progress_max: "{{ [target, soc, 1] | max }}"
+                    critical_text: "{{ soc }}%"
+                    notification_icon: "{{ 'mdi:ev-plug-type2' if phase == 'waiting' else 'mdi:car-electric' }}"
+                    notification_icon_color: "{{ '#FF9800' if phase == 'waiting' else '#4CAF50' }}"
+                    progress_bar_color: "{{ '#FF9800' if phase == 'waiting' else '#4CAF50' }}"
+                    url: "{{ url }}"
     else:
-      - alias: Hidden on this phone → one normal notification when it finishes
+      - alias: Hidden on this phone (not when the style is "off") → one normal notification when it finishes
         if:
           - condition: template
-            value_template: "{{ phase == 'charged' and prev != 'charged' }}"
+            value_template: "{{ phase == 'charged' and prev != 'charged' and hidden and style != 'off' }}"
         then:
           - action: "{{ notify_action }}"
             continue_on_error: true
