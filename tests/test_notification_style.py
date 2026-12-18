@@ -138,3 +138,46 @@ async def test_ev_switching_to_all_off_closes_the_card(hass, ev, later):
     await later(seconds=1)
     assert "live_car_charging" in _cleared(ev)
     assert len(_cards(ev)) == before, "nothing new is shown"
+
+
+@pytest.mark.parametrize("style", [NORMAL])
+async def test_ev_normal_style_sends_each_phase_once(hass, ev, later):
+    """Normal: no repeat for every battery/power update or 10-min refresh, so a dismissed one stays gone."""
+    hass.states.async_set(STATE, "charging")
+    await later(seconds=20)
+    for soc in ("60", "65", "70"):
+        hass.states.async_set(BATTERY, soc, {"device_class": "battery", "unit_of_measurement": "%"})
+        await later(seconds=20)
+    await later(minutes=11)
+    titles = [c.data["title"] for c in _cards(ev)]
+    assert titles == ["⚡ Car charging"], titles
+    hass.states.async_set(BATTERY, "80", {"device_class": "battery", "unit_of_measurement": "%"})
+    hass.states.async_set(STATE, "ready_for_charging")
+    await later(seconds=20)
+    assert [c.data["title"] for c in _cards(ev)][-1] == "✅ Car charged", "the next phase still arrives"
+
+
+@pytest.mark.parametrize("style", [NORMAL])
+async def test_vacuum_normal_style_sends_each_status_once(hass, robot, later):
+    """Normal: area and battery updates don't resend; a new status (heading home) does."""
+    hass.states.async_set(VAC, "cleaning", {"battery_level": 90})
+    await later(seconds=20)
+    for m2, batt in ((2, 88), (4, 86), (6, 84)):
+        hass.states.async_set(AREA, str(m2), {"unit_of_measurement": "m²"})
+        hass.states.async_set(VAC, "cleaning", {"battery_level": batt})
+        await later(seconds=20)
+    titles = [c.data["title"] for c in _cards(robot)]
+    assert titles == ["🧹 Robot is cleaning"], titles
+    hass.states.async_set(VAC, "returning", {"battery_level": 80})
+    await later(seconds=20)
+    assert [c.data["title"] for c in _cards(robot)][-1] == "🏠 Robot is heading home"
+
+
+async def test_live_style_still_updates_every_step(hass, robot, later):
+    """Live Activities keep updating as before."""
+    hass.states.async_set(VAC, "cleaning", {"battery_level": 90})
+    await later(seconds=20)
+    for m2 in (2, 4):
+        hass.states.async_set(AREA, str(m2), {"unit_of_measurement": "m²"})
+        await later(seconds=20)
+    assert len(_cards(robot)) >= 3

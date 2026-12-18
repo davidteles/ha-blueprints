@@ -169,7 +169,8 @@ blueprint:
         off". An option containing "off" sends nothing (closes still go out);
         one containing "normal" sends an ordinary notification instead of a
         Live Activity, updated in place and quiet except when the job
-        finishes; anything else keeps the Live Activity. Changing it closes
+        finishes, and sent again only when the status changes (so one you
+        dismiss stays gone); anything else keeps the Live Activity. Changing it closes
         the card, and the next update shows in the new style. Empty: always a
         Live Activity.
       default: []
@@ -408,6 +409,11 @@ actions:
               - condition: template
                 value_template: "{{ style == 'normal' }}"
             then:
+              - alias: >-
+                  Normal: one notification per phase (not every update or 10-min refresh),
+                  so a dismissed one stays gone until the next phase
+                condition: template
+                value_template: "{{ phase != prev or trigger.id == 'style' }}"
               - action: "{{ notify_action }}"
                 data:
                   title: "{{ card_title }}"

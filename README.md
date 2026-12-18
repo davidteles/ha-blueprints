@@ -90,7 +90,7 @@ New to these? Start with one of these three. Each one is a single automation, sa
 
 Each phase is its own Live Activity, so a long delayed start or a long wait for cheap hours can't hit the 8-hour iOS limit.
 
-**Notification style (EV charging and robot vacuum):** an optional dropdown helper lets you switch between the Live Activity, an ordinary notification that updates in place (quiet until the job finishes) and nothing at all, for example from the page the card opens. Changing it closes the card, and the next update shows in the new style.
+**Notification style (EV charging and robot vacuum):** an optional dropdown helper lets you switch between the Live Activity, an ordinary notification (quiet until the job finishes, sent once per status, so one you dismiss stays gone) and nothing at all, for example from the page the card opens. Changing it closes the card, and the next update shows in the new style.
 
 Live Activities can't have buttons (an iOS app limit): tapping one opens the page you set. For buttons on the lock screen or Home Screen, use a widget:
 

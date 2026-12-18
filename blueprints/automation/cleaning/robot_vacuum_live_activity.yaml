@@ -121,7 +121,8 @@ blueprint:
         off". An option containing "off" sends nothing (closes still go out);
         one containing "normal" sends an ordinary notification instead of a
         Live Activity, updated in place and quiet except when the job
-        finishes; anything else keeps the Live Activity. Changing it closes
+        finishes, and sent again only when the status changes (so one you
+        dismiss stays gone); anything else keeps the Live Activity. Changing it closes
         the card, and the next update shows in the new style. Empty: always a
         Live Activity.
       default: []
@@ -371,6 +372,14 @@ actions:
                   - condition: template
                     value_template: "{{ style == 'normal' }}"
                 then:
+                  - alias: >-
+                      Normal: only a new status (cleaning, heading home, paused, needs help)
+                      or problem sends again, not every area or battery update
+                    condition: template
+                    value_template: >-
+                      {{ prev != 'cleaning' or trigger.id in ['problem', 'style']
+                         or (trigger.id == 'state' and trigger.from_state is not none
+                             and trigger.from_state.state != trigger.to_state.state) }}
                   - action: "{{ notify_action }}"
                     data:
                       title: "{{ head }}"
