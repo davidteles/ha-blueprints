@@ -5,7 +5,7 @@ blueprint:
     cut. If your bulb is powered through a smart relay (a Shelly or similar
     behind the wall switch), this power-cycles the relay when the bulb has been
     unavailable for a while. Bulbs come back *on* after a power cut, so it can
-    switch it off again afterwards.
+    switch it off again afterwards. A relay that is off stays off.
 
 
     Never use this on a relay that also powers anything else.
@@ -40,6 +40,12 @@ triggers:
     entity_id: !input bulb
     to: unavailable
     for: !input wait
+
+conditions:
+  - alias: The bulb should have power (with the relay off, being offline is normal)
+    condition: state
+    entity_id: !input relay
+    state: "on"
 
 actions:
   - action: homeassistant.turn_off

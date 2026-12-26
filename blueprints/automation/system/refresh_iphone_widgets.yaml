@@ -8,8 +8,8 @@ blueprint:
 
 
     iOS allows only about 40–70 widget reloads a day, so it waits between
-    refreshes (5 minutes by default) and skips the changes in between; the
-    next refresh shows the latest values anyway.
+    refreshes (5 minutes by default). Changes in between are shown together by
+    one refresh at the end of that time.
 
 
     Needs the Home Assistant app on iOS 17 or later, with a widget on the Home
@@ -30,29 +30,20 @@ blueprint:
       default: { minutes: 5 }
       selector: { duration: {} }
 
-mode: single
+# One run refreshes and then waits for the gap; at most one more waits behind it
+# and shows the latest values. Everything else in between can be skipped.
+mode: queued
+max: 2
 max_exceeded: silent
 
 variables:
-  gap_input: !input gap
-  gap_seconds: >-
-    {% set g = gap_input %}
-    {{ (g.days | default(0)) * 86400 + (g.hours | default(0)) * 3600 + (g.minutes | default(0)) * 60 + (g.seconds | default(0)) }}
   phones_input: !input notify_actions
   phones: "{{ phones_input.split(',') | map('trim') | select('match', '^[a-z_]+\\.[a-z0-9_]+$') | list }}"
 
 triggers:
   - trigger: state
     entity_id: !input entities
-    not_from: [unknown, unavailable]
     not_to: [unknown, unavailable]
-
-conditions:
-  - alias: At most one refresh per gap (iOS allows ~40–70 reloads a day)
-    condition: template
-    value_template: >-
-      {% set last = this.attributes.last_triggered %}
-      {{ last is none or (now() - last).total_seconds() >= gap_seconds | float(300) }}
 
 actions:
   - repeat:
@@ -62,3 +53,5 @@ actions:
           continue_on_error: true
           data:
             message: update_widgets
+  - alias: At most one refresh per gap (iOS allows ~40–70 reloads a day)
+    delay: !input gap
