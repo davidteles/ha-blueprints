@@ -194,3 +194,64 @@ async def test_without_any_window_sensor_it_still_reminds(hass, load_blueprint, 
     await later(minutes=6)
     [msg] = sent(notify)
     assert msg["message"] == "It is warmer outside (28.0 °C) than inside (24.0 °C)."
+
+
+# --- Taking the reminder away -------------------------------------------------------
+
+def cleared(notify):
+    return [c for c in notify if c.data.get("message") == "clear_notification"]
+
+
+async def test_taking_the_reminder_away_does_not_delay_the_next_one(hass, house, notify, later):
+    """The quiet time counts from the last reminder, not from closing the window."""
+    await house(clear_when_closed=True)
+    temps(hass, 4, 20)
+    window(hass, BED, "on", "Bedroom Window")
+    await later(minutes=6)
+    assert len(sent(notify)) == 1
+    await later(hours=2, minutes=50)
+    window(hass, BED, "off", "Bedroom Window")
+    await settle(hass)
+    assert len(cleared(notify)) == 1
+    await later(minutes=15)
+    window(hass, BED, "on", "Bedroom Window")
+    for _ in range(3):
+        await later(minutes=5)
+    assert len(sent(notify)) == 2
+
+
+async def test_closing_windows_without_a_reminder_sends_nothing(hass, house, notify, later):
+    await house(clear_when_closed=True)
+    window(hass, BED, "on", "Bedroom Window")
+    await later(minutes=3)
+    window(hass, BED, "off", "Bedroom Window")
+    await settle(hass)
+    assert notify == []
+
+
+async def test_a_window_that_goes_offline_is_not_closed(hass, house, notify, later):
+    await house(clear_when_closed=True)
+    temps(hass, 4, 20)
+    window(hass, BED, "on", "Bedroom Window")
+    await later(minutes=6)
+    window(hass, BED, "unavailable", "Bedroom Window")
+    await settle(hass)
+    assert not cleared(notify)
+    window(hass, BED, "off", "Bedroom Window")
+    await settle(hass)
+    assert len(cleared(notify)) == 1
+
+
+async def test_a_balcony_door_picked_by_hand(hass, load_blueprint, notify, later):
+    door = "binary_sensor.balcony_door"
+    hass.states.async_set("zone.home", "1")
+    temps(hass, 4, 20)
+    hass.states.async_set(door, "off", {"device_class": "door", "friendly_name": "Balcony Door"})
+    await load_blueprint(BP, {"outdoor": OUT, "indoor": IN, "windows": [door], "clear_when_closed": True,
+                              "notify_action": "notify.phone"})
+    hass.states.async_set(door, "on", {"device_class": "door", "friendly_name": "Balcony Door"})
+    await later(minutes=10)
+    assert sent(notify)[0]["message"].endswith("Open: Balcony Door.")
+    hass.states.async_set(door, "off", {"device_class": "door", "friendly_name": "Balcony Door"})
+    await settle(hass)
+    assert len(cleared(notify)) == 1
