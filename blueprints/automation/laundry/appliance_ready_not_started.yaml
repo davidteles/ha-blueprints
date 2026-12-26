@@ -4,7 +4,8 @@ blueprint:
     The washer (or dishwasher, dryer…) has been left ready to start remotely
     — "Smart Control" / "Remote start" on — but nothing has started or been
     scheduled for a while. Usually it means someone forgot to press start in
-    the app.
+    the app. The alert goes away by itself when the machine starts or remote
+    start is switched off.
 
 
     **Optional "Start now" button:** add the action that starts your machine
@@ -50,8 +51,10 @@ blueprint:
       selector: { duration: {} }
 
 mode: single
+max_exceeded: silent
 
 variables:
+  ready_entity: !input ready
   machine_entity: !input machine_state
   idle_input: !input idle_states
   idle_list: "{{ idle_input.split(',') | map('trim') | reject('eq', '') | list }}"
@@ -90,20 +93,22 @@ actions:
         tag: "{{ tag }}"
         push: { interruption-level: time-sensitive }
         actions: "{{ [{'action': button_id, 'title': 'Start now', 'icon': 'sfsymbols:play.fill'}] if has_button else [] }}"
+  - alias: Until the button is pressed, or the alert isn't needed any more
+    wait_for_trigger:
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data: { action: "{{ button_id }}" }
+      - trigger: template
+        value_template: >-
+          {{ is_state(ready_entity, 'off') or states(machine_entity) not in idle_list + ['unavailable', 'unknown'] }}
+    timeout: !input button_wait
   - if:
       - condition: template
-        value_template: "{{ has_button }}"
+        value_template: "{{ wait.trigger is not none and wait.trigger.platform == 'event' }}"
     then:
-      - wait_for_trigger:
-          - trigger: event
-            event_type: mobile_app_notification_action
-            event_data: { action: "{{ button_id }}" }
-        timeout: !input button_wait
-        continue_on_timeout: false
       - if:
-          - condition: state
-            entity_id: !input ready
-            state: "on"
+          - condition: template
+            value_template: "{{ is_state(ready_entity, 'on') and states(machine_entity) in idle_list }}"
         then:
           - sequence: !input start_action
           - action: "{{ notify_action }}"
@@ -115,5 +120,14 @@ actions:
           - action: "{{ notify_action }}"
             data:
               title: "{{ name }} couldn't start"
-              message: Remote start is off. Turn it on at the machine, then try again.
+              message: "{{ 'Remote start is off. Turn it on at the machine, then try again.' if is_state(ready_entity, 'off') else 'The machine is offline right now. Start it at the machine or in its app.' }}"
               data: { tag: "{{ tag }}" }
+      - stop: Answered
+  - alias: Started or switched off some other way (also long after the alert) → take the alert away
+    wait_template: >-
+      {{ is_state(ready_entity, 'off') or states(machine_entity) not in idle_list + ['unavailable', 'unknown'] }}
+  - action: "{{ notify_action }}"
+    continue_on_error: true
+    data:
+      message: clear_notification
+      data: { tag: "{{ tag }}" }

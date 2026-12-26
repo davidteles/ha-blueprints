@@ -10,6 +10,7 @@ blueprint:
     It clears itself when you press **Done**, when the next cycle starts, when
     the machine is switched on again (someone is at it), or when you turn the
     toggle off from a dashboard — and the phone notification disappears too.
+    A washer-dryer switched on only to dry the same load keeps it waiting.
 
 
     **Optional — where did you hang it?** Pick the "Laundry drying place"
@@ -137,6 +138,12 @@ triggers:
     entity_id: !input machine_state
     not_from: [unavailable, unknown]
     id: machine
+  # Offline in the middle of a cycle: it may have finished when it is back.
+  - trigger: state
+    entity_id: !input machine_state
+    not_from: [unavailable, unknown]
+    to: [unavailable, unknown]
+    id: lost
   - trigger: state
     entity_id: !input power
     from: ["off", unavailable]
@@ -164,15 +171,31 @@ conditions:
     condition: template
     value_template: >-
       {{ trigger.id != 'choice' or (trigger.event.data.action | default('')).startswith(('LAUNDRY_HUNG_', 'LAUNDRY_NONE_')) }}
+  - alias: A dropout after the end of a cycle changes nothing
+    condition: template
+    value_template: "{{ trigger.id != 'lost' or trigger.from_state.state not in finished_list }}"
+  - alias: Switched on, not just back online (many washers go offline when they are off)
+    condition: template
+    value_template: >-
+      {{ trigger.id != 'powered_on' or trigger.from_state.state == 'off'
+         or (now() - trigger.from_state.last_changed).total_seconds() >= 600 }}
 
 actions:
+  - if:
+      - condition: trigger
+        id: lost
+    then:
+      - alias: Look again when it is back
+        wait_template: "{{ has_value(machine_entity) }}"
+        timeout: { days: 1 }
+        continue_on_timeout: false
   - choose:
       - alias: Cycle finished
         conditions:
           - condition: trigger
-            id: machine
+            id: [machine, lost]
           - condition: template
-            value_template: "{{ trigger.to_state.state in finished_list }}"
+            value_template: "{{ (trigger.to_state.state if trigger.id == 'machine' else states(machine_entity)) in finished_list }}"
         sequence:
           - action: input_boolean.turn_on
             target: { entity_id: "{{ waiting_entity }}" }
@@ -254,6 +277,16 @@ actions:
           - condition: template
             value_template: "{{ is_state(waiting_entity, 'on') }}"
         sequence:
+          - if:
+              - condition: trigger
+                id: powered_on
+            then:
+              - alias: Emptied, or only switched on to dry the same load?
+                wait_template: "{{ states(machine_entity) in running_list + drying_list or is_state(waiting_entity, 'off') }}"
+                timeout: { minutes: 5 }
+              - if: "{{ states(machine_entity) in drying_list }}"
+                then:
+                  - stop: Still in the machine, being dried
           - action: input_boolean.turn_off
             target: { entity_id: "{{ waiting_entity }}" }
       - alias: Hung indoors / outside / nothing → set the dropdown, laundry no longer waiting
