@@ -48,7 +48,9 @@ triggers:
     value_template: >-
       {% if has_value(car_tracker) and has_value(person) %}
         {% set d = distance(person, car_tracker) %}
-        {{ d is not none and d * 1000 > max_m | float(100) }}
+        {# distance() answers in km or miles; one degree at the equator (111 km, 69 mi) tells which #}
+        {% set metres = 1000 if distance(0, 0, 0, 1) > 100 else 1609.34 %}
+        {{ d is not none and d * metres > max_m | float(100) }}
       {% else %}false{% endif %}
     for: !input wait
 
@@ -61,7 +63,9 @@ conditions:
     value_template: >-
       {% if has_value(car_tracker) and has_value(person) %}
         {% set d = distance(person, car_tracker) %}
-        {{ d is not none and d * 1000 > max_m | float(100) }}
+        {# distance() answers in km or miles; one degree at the equator (111 km, 69 mi) tells which #}
+        {% set metres = 1000 if distance(0, 0, 0, 1) > 100 else 1609.34 %}
+        {{ d is not none and d * metres > max_m | float(100) }}
       {% else %}false{% endif %}
 
 actions:

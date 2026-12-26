@@ -3,8 +3,9 @@ blueprint:
   description: >-
     The car is plugged in but the charger is locked, so it will never charge.
     You get a notification with an **Unlock** button (your phone asks for Face
-    ID / fingerprint first). It confirms when the charger is unlocked, and the
-    alert disappears however you unlock it.
+    ID / fingerprint first). The alert disappears once the charger is unlocked,
+    however you do it, or when you unplug the car. If the button didn't work
+    within 3 minutes, it tells you.
   domain: automation
   source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/car/ev_charger_locked_car_plugged.yaml
   input:
@@ -21,7 +22,8 @@ blueprint:
       selector: { text: {} }
 
 mode: parallel
-max: 5
+max: 10
+max_exceeded: silent
 
 variables:
   lock_entity: !input charger_lock
@@ -68,6 +70,13 @@ actions:
                 group: car
                 push: { interruption-level: time-sensitive }
                 actions: [{ action: CHARGER_UNLOCK, title: Unlock, authenticationRequired: true }]
+          # Also notices an unlock or unplug that happens while the charger's cloud is offline.
+          - wait_template: "{{ is_state(lock_entity, 'unlocked') or is_state(plugged_entity, 'off') }}"
+          - action: "{{ notify_action }}"
+            continue_on_error: true
+            data:
+              message: clear_notification
+              data: { tag: charger-locked }
       - conditions: [{ condition: trigger, id: unlock_button }]
         sequence:
           - action: lock.unlock
@@ -84,6 +93,7 @@ actions:
                   title: "⚠️ Charger still locked"
                   message: Unlocking didn't work within 3 minutes. Please unlock it in the charger's app.
                   data: { tag: charger-locked, group: car }
+      # Clears it after a restart too, when the wait above is gone.
       - conditions: [{ condition: trigger, id: unlocked }]
         sequence:
           - action: "{{ notify_action }}"
