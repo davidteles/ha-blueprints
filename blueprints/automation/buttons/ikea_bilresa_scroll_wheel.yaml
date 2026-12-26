@@ -155,16 +155,17 @@ blueprint:
 mode: queued
 max: 10
 
+# From "unknown" is a real press: the first one of a new remote. From "unavailable" is the remote coming back.
 triggers:
-  - { trigger: state, entity_id: !input right_1, id: "1_right", not_from: [unavailable, unknown], not_to: [unavailable, unknown] }
-  - { trigger: state, entity_id: !input left_1, id: "1_left", not_from: [unavailable, unknown], not_to: [unavailable, unknown] }
-  - { trigger: state, entity_id: !input button_1, id: "1_button", not_from: [unavailable, unknown], not_to: [unavailable, unknown] }
-  - { trigger: state, entity_id: !input right_2, id: "2_right", not_from: [unavailable, unknown], not_to: [unavailable, unknown] }
-  - { trigger: state, entity_id: !input left_2, id: "2_left", not_from: [unavailable, unknown], not_to: [unavailable, unknown] }
-  - { trigger: state, entity_id: !input button_2, id: "2_button", not_from: [unavailable, unknown], not_to: [unavailable, unknown] }
-  - { trigger: state, entity_id: !input right_3, id: "3_right", not_from: [unavailable, unknown], not_to: [unavailable, unknown] }
-  - { trigger: state, entity_id: !input left_3, id: "3_left", not_from: [unavailable, unknown], not_to: [unavailable, unknown] }
-  - { trigger: state, entity_id: !input button_3, id: "3_button", not_from: [unavailable, unknown], not_to: [unavailable, unknown] }
+  - { trigger: state, entity_id: !input right_1, id: "1_right", not_from: [unavailable], not_to: [unavailable, unknown] }
+  - { trigger: state, entity_id: !input left_1, id: "1_left", not_from: [unavailable], not_to: [unavailable, unknown] }
+  - { trigger: state, entity_id: !input button_1, id: "1_button", not_from: [unavailable], not_to: [unavailable, unknown] }
+  - { trigger: state, entity_id: !input right_2, id: "2_right", not_from: [unavailable], not_to: [unavailable, unknown] }
+  - { trigger: state, entity_id: !input left_2, id: "2_left", not_from: [unavailable], not_to: [unavailable, unknown] }
+  - { trigger: state, entity_id: !input button_2, id: "2_button", not_from: [unavailable], not_to: [unavailable, unknown] }
+  - { trigger: state, entity_id: !input right_3, id: "3_right", not_from: [unavailable], not_to: [unavailable, unknown] }
+  - { trigger: state, entity_id: !input left_3, id: "3_left", not_from: [unavailable], not_to: [unavailable, unknown] }
+  - { trigger: state, entity_id: !input button_3, id: "3_button", not_from: [unavailable], not_to: [unavailable, unknown] }
 
 variables:
   step_in: !input step
@@ -190,12 +191,12 @@ actions:
             target: { entity_id: "{{ lights }}" }
             data:
               brightness_step_pct: "{{ (clicks * step_in) * (1 if part == 'right' else -1) }}"
-      # Centre button, single press: toggle the channel's lights + its extra action.
+      # Centre button, single press: toggle the channel's lights together (any on -> all off) + its extra action.
       - conditions: "{{ part == 'button' and press == 'multi_press_1' }}"
         sequence:
           - if: "{{ lights | count > 0 }}"
             then:
-              - action: light.toggle
+              - action: "light.turn_{{ 'off' if lights | select('is_state', 'on') | list | count > 0 else 'on' }}"
                 target: { entity_id: "{{ lights }}" }
           - choose:
               - conditions: "{{ channel == 1 }}"
