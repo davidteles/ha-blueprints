@@ -237,12 +237,17 @@ variables: &live_vars
   ready_on: >-
     {{ ready_entity not in ['', none, []] and is_state(ready_entity, 'on')
        and (power_ent in ['', none, []] or states(power_ent) not in ['off', 'unavailable', 'unknown']) }}
+  # Offline in the middle of a cycle (not switched off): keep the card as it is.
+  held: >-
+    {{ job in ['unavailable', 'unknown'] and prev in ['programmed', 'running']
+       and (power_ent in ['', none, []] or states(power_ent) != 'off') }}
   phase: >-
     {% if trigger.id == 'emptied' and prev == 'done' %}{{ 'ready' if ready_on else 'none' }}
     {% elif trigger.id == 'close_maybe' and waiting_entity in ['', none, []] %}none
     {#- Restarts cancel the timed close above; the 5-minute tick catches it up. #}
     {% elif trigger.id == 'tick' and prev == 'done' and waiting_entity in ['', none, []]
        and has_since and now().timestamp() - since_ts >= done_for_s | float(1800) %}none
+    {% elif held %}{{ prev }}
     {% elif job in programmed_list %}programmed
     {% elif job in keep_list %}{{ prev if prev in ['programmed', 'running'] else ('ready' if ready_on else 'none') }}
     {% elif job in running_list %}running
@@ -361,6 +366,12 @@ actions:
                 message: clear_notification
                 data: { tag: "{{ repeat.item }}" }
       - stop: Closes sent again
+  - alias: The machine is offline → leave the card as it is
+    if:
+      - condition: template
+        value_template: "{{ held }}"
+    then:
+      - stop: No data from the machine right now
   - alias: Phase changed → close the previous Live Activity
     if:
       - condition: template
