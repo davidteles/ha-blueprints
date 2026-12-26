@@ -68,6 +68,11 @@ blueprint:
       name: Ask after nothing has moved for
       default: { minutes: 15 }
       selector: { duration: {} }
+    grace:
+      name: Time to walk out
+      description: The sensors by the door still see whoever is leaving; what they see in this time doesn't count.
+      default: { minutes: 3 }
+      selector: { duration: {} }
     guest_switch:
       name: Guest at home switch (optional)
       description: >-
@@ -154,6 +159,10 @@ actions:
               {{ people | select('is_state', 'home') | list | count > 0
                  and people | reject('is_state', 'home') | select('in', notify_of.keys() | list) | list | count > 0 }}
         sequence:
+          - alias: Let whoever is leaving walk out first
+            delay: !input grace
+          - condition: template
+            value_template: "{{ is_state(alarm, 'disarmed') }}"
           - variables:
               home_start: "{{ people | select('is_state', 'home') | list }}"
               activity_base: "{{ activity | map('states') | map('float', 0) | sum }}"

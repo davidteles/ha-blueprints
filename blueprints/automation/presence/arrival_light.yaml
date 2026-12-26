@@ -6,7 +6,8 @@ blueprint:
     was already on (switched on by hand), it is left alone and not turned off.
 
 
-    **Create first:** a Timer helper, e.g. "Arrival light".
+    **Create first:** a Timer helper, e.g. "Arrival light", with *Restore* turned
+    on (so the light still goes off if Home Assistant restarts meanwhile).
   domain: automation
   source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/presence/arrival_light.yaml
   input:

@@ -360,3 +360,44 @@ async def test_short_blip_sends_nothing(hass, offline, notify, later):
     hass.states.async_set(offline[0], "off", {"friendly_name": "Leak 0"})
     await later(seconds=1)
     assert not notify
+
+
+async def test_already_offline_when_home_assistant_starts(hass, load_blueprint, notify, later):
+    """Its integration failed to load: the sensor never *becomes* unavailable."""
+    hass.states.async_set("binary_sensor.leak", "unavailable", {"friendly_name": "Leak"})
+    hass.states.async_set("binary_sensor.smoke", "off", {"friendly_name": "Smoke"})
+    hass.set_state(CoreState.not_running)
+    await load_blueprint("safety/safety_sensor_offline.yaml", {
+        "sensors": ["binary_sensor.leak", "binary_sensor.smoke"], "notify_action": "notify.phone"})
+    await hass.async_start()
+    await later(minutes=50)
+    assert not notify
+    await later(minutes=11)
+    assert [c.data["title"] for c in notify] == ["⚠️ Leak offline"]
+    hass.states.async_set("binary_sensor.leak", "off", {"friendly_name": "Leak"})
+    await later(seconds=1)
+    assert notify[-1].data["title"] == "✅ Leak back"
+
+
+async def test_offline_during_the_hour_after_a_start_is_told_once(hass, load_blueprint, notify, later):
+    hass.states.async_set("binary_sensor.leak", "off", {"friendly_name": "Leak"})
+    hass.set_state(CoreState.not_running)
+    await load_blueprint("safety/safety_sensor_offline.yaml", {
+        "sensors": ["binary_sensor.leak"], "notify_action": "notify.phone"})
+    await hass.async_start()
+    await later(minutes=30)
+    hass.states.async_set("binary_sensor.leak", "unavailable", {"friendly_name": "Leak"})
+    for _ in range(9):
+        await later(minutes=10)
+    assert [c.data["title"] for c in notify] == ["⚠️ Leak offline"]
+
+
+async def test_many_sensors_at_once_are_all_told(hass, load_blueprint, notify, later):
+    ids = [f"binary_sensor.leak_{n}" for n in range(25)]
+    for entity in ids:
+        hass.states.async_set(entity, "off")
+    await load_blueprint("safety/safety_sensor_offline.yaml", {"sensors": ids, "notify_action": "notify.phone"})
+    for entity in ids:
+        hass.states.async_set(entity, "unavailable")
+    await later(hours=1, minutes=1)
+    assert len(notify) == 25
