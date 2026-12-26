@@ -9,7 +9,8 @@ from __future__ import annotations
 import pytest
 from pytest_homeassistant_custom_component.common import async_mock_service
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.setup import async_setup_component
 
 # ---------------------------------------------------------------- 1. window pause
 
@@ -80,6 +81,86 @@ async def test_short_opening_does_nothing(hass, window_pause, later):
     hass.states.async_set(WINDOW, "off")
     await later(minutes=6)
     assert not window_pause["off"] and not window_pause["on"]
+
+
+async def test_appliance_offline_while_paused_still_resumes(hass, window_pause, later):
+    hass.states.async_set(WINDOW, "on")
+    await later(minutes=6)
+    await _device_follows(hass, window_pause, "off")
+    await _device_follows(hass, window_pause, "unavailable")
+    await _device_follows(hass, window_pause, "off")
+    assert hass.states.get(FLAG).state == "on", "a dropout is not somebody switching it on"
+    hass.states.async_set(WINDOW, "off")
+    await later(minutes=2)
+    assert len(window_pause["on"]) == 1
+
+
+async def test_window_closed_while_the_appliance_is_offline(hass, window_pause, later):
+    hass.states.async_set(WINDOW, "on")
+    await later(minutes=6)
+    await _device_follows(hass, window_pause, "off")
+    await _device_follows(hass, window_pause, "unavailable")
+    hass.states.async_set(WINDOW, "off")
+    await later(minutes=2)
+    assert not window_pause["on"] and hass.states.get(FLAG).state == "on"
+    await _device_follows(hass, window_pause, "off")
+    assert len(window_pause["on"]) == 1, "resumed as soon as it is back"
+    assert hass.states.get(FLAG).state == "off"
+
+
+async def test_window_closed_while_home_assistant_was_off(hass, load_blueprint, helpers):
+    await helpers(booleans=["paused_by_window"])
+    await hass.services.async_call("input_boolean", "turn_on", {"entity_id": FLAG}, blocking=True)
+    hass.states.async_set(WINDOW, "off")
+    hass.states.async_set(APPLIANCE, "off")
+    resumed = async_mock_service(hass, "switch", "turn_on")
+    hass.set_state(CoreState.not_running)
+    await load_blueprint("pause_appliance_while_window_open.yaml",
+                         {"window": WINDOW, "appliance": APPLIANCE, "paused_flag": FLAG})
+    await hass.async_start()
+    await hass.async_block_till_done()
+    assert len(resumed) == 1 and hass.states.get(FLAG).state == "off"
+
+
+AC = "climate.living_room"
+
+
+@pytest.fixture
+async def ac_pause(hass: HomeAssistant, load_blueprint, helpers):
+    """An AC that can heat and cool, cooling to 22 degrees."""
+    await helpers(booleans=["paused_by_window"])
+    assert await async_setup_component(hass, "scene", {})
+    hass.states.async_set(WINDOW, "off")
+    hass.states.async_set(AC, "cool", {"hvac_modes": ["off", "heat", "cool"], "temperature": 22})
+    calls = {name: async_mock_service(hass, "climate", name)
+             for name in ("turn_off", "turn_on", "set_hvac_mode", "set_temperature")}
+    await load_blueprint("pause_appliance_while_window_open.yaml",
+                         {"window": WINDOW, "appliance": AC, "paused_flag": FLAG})
+    hass.states.async_set(WINDOW, "on")
+    return calls
+
+
+async def test_an_ac_comes_back_in_the_mode_it_had(hass, ac_pause, later):
+    await later(minutes=6)
+    assert len(ac_pause["turn_off"]) == 1
+    hass.states.async_set(AC, "off", {"hvac_modes": ["off", "heat", "cool"], "temperature": None})
+    hass.states.async_set(WINDOW, "off")
+    await later(minutes=2)
+    assert not ac_pause["turn_on"], "a plain 'turn on' may start it in heating"
+    assert [c.data["hvac_mode"] for c in ac_pause["set_hvac_mode"]] == ["cool"]
+    assert ac_pause["set_temperature"][-1].data["temperature"] == 22
+    assert not hass.states.async_entity_ids("scene"), "nothing left behind"
+
+
+async def test_an_ac_set_by_hand_meanwhile_keeps_its_new_mode(hass, ac_pause, later):
+    await later(minutes=6)
+    hass.states.async_set(AC, "off")
+    hass.states.async_set(WINDOW, "off")
+    await later(seconds=20)
+    hass.states.async_set(AC, "heat")
+    await later(minutes=2)
+    assert not ac_pause["turn_on"] and not ac_pause["set_hvac_mode"]
+    assert hass.states.get(FLAG).state == "off"
 
 
 # ---------------------------------------------------------------- 2. laundry

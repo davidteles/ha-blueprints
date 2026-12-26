@@ -1,9 +1,9 @@
 blueprint:
   name: Motion light auto-off, with a pause timer
   description: >-
-    Turns a light off after no motion for a while. A timer helper pauses the
-    auto-off (start it for 30 min, 1 h… from a dashboard button) while you're busy
-    there. When the pause ends or is cancelled, the light goes off only if there
+    Turns a light off after no motion for a while, also when it was switched on
+    without any motion. A timer helper pauses the auto-off (start it for 30 min,
+    1 h… from a dashboard button) while you're busy there. When the pause ends or is cancelled, the light goes off only if there
     has also been no motion for the same time; otherwise the normal rule takes over.
   domain: automation
   source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/motion_light_off_with_pause.yaml
@@ -26,6 +26,11 @@ triggers:
   - trigger: state
     entity_id: !input motion
     to: "off"
+    for: { minutes: !input no_motion_minutes }
+  # Switched on by hand, an app or voice, and nobody passed the motion sensor.
+  - trigger: state
+    entity_id: !input light
+    to: "on"
     for: { minutes: !input no_motion_minutes }
   - trigger: event
     event_type: timer.finished

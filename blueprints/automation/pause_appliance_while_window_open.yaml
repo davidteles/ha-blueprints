@@ -4,7 +4,7 @@ blueprint:
     Window open for a while → switch the appliance off (heater, dehumidifier, AC,
     fan…). Window closed → switch it back on, but only if this automation was the
     one that paused it. If someone switches it on while the window is open, it's
-    left alone.
+    left alone. A thermostat or AC comes back in the mode it had before.
   domain: automation
   source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/pause_appliance_while_window_open.yaml
   input:
@@ -37,36 +37,70 @@ triggers:
     to: "off"
     for: { minutes: !input closed_minutes }
     id: closed
+  # The window may have been closed while the appliance or Home Assistant was offline.
+  - trigger: state
+    entity_id: !input appliance
+    from: [unavailable, unknown]
+    to: "off"
+    id: closed
+  - trigger: homeassistant
+    event: start
+    id: closed
   - trigger: state
     entity_id: !input appliance
     from: "off"
+    not_to: [unavailable, unknown]
     id: switched_on
 variables:
   appliance: !input appliance
   flag: !input paused_flag
   window: !input window
+  # A thermostat's mode and temperature are kept in this scene until it is resumed
+  # ("turn on" alone may pick another mode, e.g. heating instead of cooling).
+  before: "scene.window_pause_{{ appliance | replace('.', '_') }}"
 actions:
   - choose:
-      - conditions:
+      - alias: Window open → pause it
+        conditions:
           - condition: trigger
             id: open
           - condition: template
             value_template: "{{ states(appliance) not in ['off', 'unavailable', 'unknown'] }}"
         sequence:
+          - if: "{{ appliance.startswith('climate.') }}"
+            then:
+              - action: scene.create
+                data:
+                  scene_id: "{{ before.split('.')[1] }}"
+                  snapshot_entities: "{{ appliance }}"
           - action: input_boolean.turn_on
             target: { entity_id: !input paused_flag }
           - action: homeassistant.turn_off
             target: { entity_id: !input appliance }
-      - conditions:
+      - alias: Window closed → resume it, unless someone switched it on meanwhile
+        conditions:
           - condition: trigger
             id: closed
           - condition: template
-            value_template: "{{ is_state(flag, 'on') }}"
+            value_template: >-
+              {{ is_state(flag, 'on') and is_state(window, 'off')
+                 and states(appliance) not in ['unavailable', 'unknown'] }}
         sequence:
-          - action: homeassistant.turn_on
-            target: { entity_id: !input appliance }
+          - choose:
+              - conditions: "{{ is_state(appliance, 'off') and states[before] is not none }}"
+                sequence:
+                  - action: scene.turn_on
+                    target: { entity_id: "{{ before }}" }
+              - conditions: "{{ is_state(appliance, 'off') }}"
+                sequence:
+                  - action: homeassistant.turn_on
+                    target: { entity_id: !input appliance }
           - action: input_boolean.turn_off
             target: { entity_id: !input paused_flag }
+          - if: "{{ states[before] is not none }}"
+            then:
+              - action: scene.delete
+                target: { entity_id: "{{ before }}" }
       - conditions:
           - condition: trigger
             id: switched_on
