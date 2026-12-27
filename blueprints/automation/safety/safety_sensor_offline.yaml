@@ -57,7 +57,6 @@ triggers:
   - trigger: state
     entity_id: !input sensors
     from: unavailable
-    not_to: unknown
     id: back
   # A sensor that is already offline when Home Assistant starts never becomes unavailable.
   - trigger: homeassistant
@@ -76,6 +75,14 @@ actions:
         id: start
     then:
       - delay: !input wait
+  - alias: Back, but still "unknown" → wait until it really reports
+    if:
+      - condition: trigger
+        id: back
+    then:
+      - wait_template: "{{ has_value(trigger.entity_id) }}"
+        timeout: { days: 1 }
+        continue_on_timeout: false
   - repeat:
       # After a start: the ones that have been offline all that time.
       for_each: >-

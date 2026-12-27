@@ -55,7 +55,7 @@ async def cloud(hass, load_blueprint, notify, freezer):
     freezer.move_to("2026-12-01 10:10:00+00:00")
     registry, entities = er.async_get(hass), {}
     for name in ("tado", "netatmo"):
-        entry = MockConfigEntry(domain=name, title=name)
+        entry = MockConfigEntry(domain=name, title=name, entry_id=f"{name}_entry")
         entry.add_to_hass(hass)
         entities[name] = [
             registry.async_get_or_create("sensor", name, f"{name}{n}", config_entry=entry).entity_id for n in range(4)]
@@ -95,6 +95,18 @@ async def test_reload_helps(hass, cloud, later):
     set_state("tado", "21")
     await _hours(later, 3)
     assert len(reloads) == 1 and _titles(sent) == ["🔄 Reloading tado", "✅ tado is back"]
+
+
+async def test_only_the_account_that_is_down_is_reloaded(hass, cloud, later):
+    """By entry: reloading by entity stops working in Home Assistant 2027.4."""
+    set_state, reloads, _ = cloud
+    other = MockConfigEntry(domain="tado", title="Holiday home", entry_id="tado_other_account")
+    other.add_to_hass(hass)
+    extra = er.async_get(hass).async_get_or_create("sensor", "tado", "other", config_entry=other)
+    hass.states.async_set(extra.entity_id, "18")
+    set_state("tado", "unavailable")
+    await _hours(later, 1)
+    assert [c.data for c in reloads] == [{"entry_id": "tado_entry"}]
 
 
 async def test_a_long_outage_is_not_a_reload_every_hour(hass, cloud, later):

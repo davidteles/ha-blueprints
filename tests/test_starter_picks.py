@@ -354,6 +354,28 @@ async def test_back_online_after_a_real_outage(hass, offline, notify, later):
     assert notify[-1].data["title"] == "✅ Leak 0 back" and "(Zigbee)" in notify[-1].data["message"]
 
 
+async def test_back_online_by_way_of_unknown(hass, offline, notify, later):
+    """Many devices come back as "unknown" and send their real state a little later."""
+    hass.states.async_set(offline[0], "unavailable", {"friendly_name": "Leak 0"})
+    await later(hours=1, minutes=1)
+    hass.states.async_set(offline[0], "unknown", {"friendly_name": "Leak 0"})
+    await later(minutes=5)
+    assert [c.data["title"] for c in notify] == ["⚠️ Leak 0 offline"], "it can't warn yet"
+    hass.states.async_set(offline[0], "off", {"friendly_name": "Leak 0"})
+    await later(seconds=1)
+    assert [c.data["title"] for c in notify] == ["⚠️ Leak 0 offline", "✅ Leak 0 back"]
+
+
+async def test_short_blip_by_way_of_unknown_sends_nothing(hass, offline, notify, later):
+    hass.states.async_set(offline[0], "unavailable", {"friendly_name": "Leak 0"})
+    await later(minutes=5)
+    hass.states.async_set(offline[0], "unknown", {"friendly_name": "Leak 0"})
+    await later(minutes=5)
+    hass.states.async_set(offline[0], "off", {"friendly_name": "Leak 0"})
+    await later(seconds=1)
+    assert not notify
+
+
 async def test_short_blip_sends_nothing(hass, offline, notify, later):
     hass.states.async_set(offline[0], "unavailable", {"friendly_name": "Leak 0"})
     await later(minutes=5)

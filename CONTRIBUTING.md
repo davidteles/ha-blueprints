@@ -39,7 +39,7 @@ No personal data, keys, tokens, codes or private hostnames, ever. Screenshots ar
 
 ## Scenario tests
 
-`pip install -r requirements_test.txt && pytest` (Python 3.14) runs the real blueprint files in a test Home Assistant: devices are plain states, every service call and notification is recorded, and timers are moved forward. The three *Start here* blueprints are covered: normal run, manual override, unavailable input, duplicate events and the cases that make each one different. Add a scenario when you change one of them, or when a bug report shows a case that isn't covered.
+`pip install -r requirements_test.txt && pytest` (Python 3.14) runs the real blueprint files in a test Home Assistant: devices are plain states, every service call and notification is recorded, and timers are moved forward. Every blueprint has at least one scenario: the normal run and, where it matters, a manual override, an unavailable input, duplicate events and a restart. Add a scenario when you add or change a blueprint, or when a bug report shows a case that isn't covered.
 
 ## Working with AI agents
 
