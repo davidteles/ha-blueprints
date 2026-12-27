@@ -4,8 +4,8 @@ blueprint:
     Extra Assist sentences for your shopping list, on top of Home Assistant's
     built-in ones: "add milk to the shopping", "we need eggs", "put bread on
     the list", and "what's on the shopping list?" which reads it back.
-    Adding goes through the "add without duplicates" script, so ticked-off
-    items are reopened instead of added twice.
+    Adding goes through the "add without duplicates" script. If the list can't
+    be reached, it says so instead of "Done".
 
 
     Works from Assist in the app, a voice satellite, or Siri shortcuts.
@@ -50,15 +50,25 @@ actions:
         sequence:
           - action: "{{ add_script }}"
             data: { item: "{{ trigger.slots.item }}" }
-          - set_conversation_response: "Added {{ trigger.slots.item }} to the shopping list."
+            response_variable: added
+            continue_on_error: true
+          - set_conversation_response: >-
+              {% set item = trigger.slots.item %}
+              {% if added is not defined %}The shopping list isn't available right now, so {{ item }} wasn't added.
+              {% elif (added or {}).result | default('added') == 'already' %}{{ item[:1] | upper ~ item[1:] }} is already on the shopping list.
+              {% else %}Added {{ item }} to the shopping list.{% endif %}
       - conditions: "{{ trigger.id == 'read' }}"
         sequence:
           - action: todo.get_items
             target: { entity_id: "{{ todo_list }}" }
             data: { status: needs_action }
             response_variable: r
+            continue_on_error: true
           - set_conversation_response: >-
+              {% if r is not defined %}The shopping list isn't available right now.
+              {% else %}
               {% set names = r[todo_list]['items'] | map(attribute='summary') | list %}
               {% if names | count == 0 %}The shopping list is empty.
               {% elif names | count == 1 %}Just one thing: {{ names[0] }}.
               {% else %}{{ names | count }} things: {{ names[:-1] | join(', ') }} and {{ names[-1] }}.{% endif %}
+              {% endif %}
