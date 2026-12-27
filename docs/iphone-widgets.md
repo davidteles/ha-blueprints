@@ -37,7 +37,7 @@ A widget tile shows one entity's name and state. Two template sensors make a car
 
 In the Home Assistant app: **Settings → Companion app → Widgets → Create widget**. Name it (e.g. "Car") and add items **in this order**. Smaller sizes show only the first items: small shows 3, medium 6, large 12.
 
-| # | Item | Tap behaviour | Shown in |
+| # | Item | Tap behavior | Shown in |
 |---|---|---|---|
 | 1 | Car status | More info | small, medium, large |
 | 2 | Battery % | More info | small, medium, large |

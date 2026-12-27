@@ -10,7 +10,7 @@ blueprint:
 
     **Setup:** pair the remote with the Matter integration. It shows up as nine
     event entities: per channel *wheel turned right*, *wheel turned left* and
-    *centre button*. The defaults below are Home Assistant's own names for the
+    *center button*. The defaults below are Home Assistant's own names for the
     first BILRESA you add; if you renamed them or have a second remote, pick
     them from the remote's device page (they are listed in that order).
 
@@ -124,7 +124,7 @@ blueprint:
           default: event.bilresa_scroll_wheel_button_2
           selector: { entity: { domain: event, integration: matter } }
         button_1:
-          name: Channel 1 - centre button
+          name: Channel 1 - center button
           default: event.bilresa_scroll_wheel_button_3
           selector: { entity: { domain: event, integration: matter } }
         right_2:
@@ -136,7 +136,7 @@ blueprint:
           default: event.bilresa_scroll_wheel_button_5
           selector: { entity: { domain: event, integration: matter } }
         button_2:
-          name: Channel 2 - centre button
+          name: Channel 2 - center button
           default: event.bilresa_scroll_wheel_button_6
           selector: { entity: { domain: event, integration: matter } }
         right_3:
@@ -148,7 +148,7 @@ blueprint:
           default: event.bilresa_scroll_wheel_button_8
           selector: { entity: { domain: event, integration: matter } }
         button_3:
-          name: Channel 3 - centre button
+          name: Channel 3 - center button
           default: event.bilresa_scroll_wheel_button_9
           selector: { entity: { domain: event, integration: matter } }
 
@@ -191,7 +191,7 @@ actions:
             target: { entity_id: "{{ lights }}" }
             data:
               brightness_step_pct: "{{ (clicks * step_in) * (1 if part == 'right' else -1) }}"
-      # Centre button, single press: toggle the channel's lights together (any on -> all off) + its extra action.
+      # Center button, single press: toggle the channel's lights together (any on -> all off) + its extra action.
       - conditions: "{{ part == 'button' and press == 'multi_press_1' }}"
         sequence:
           - if: "{{ lights | count > 0 }}"

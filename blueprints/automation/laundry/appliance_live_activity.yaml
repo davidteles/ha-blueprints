@@ -11,7 +11,7 @@ blueprint:
     a washer, dryer or dishwasher through its cycle:
 
 
-    **🧺 Ready** while remote start is on, waiting for a programme or Start
+    **🧺 Ready** while remote start is on, waiting for a program or Start
     (optional) → **⏰ programmed** (delayed start) with the expected finish
     time →
     **running** with the stage, a progress bar, a countdown and "N min left ·
@@ -89,7 +89,7 @@ blueprint:
       selector: { entity: {} }
     ready_text:
       name: Ready message
-      default: Waiting for a programme or Start
+      default: Waiting for a program or Start
       selector: { text: {} }
     completion_time:
       name: Completion time sensor (optional)
@@ -148,7 +148,7 @@ blueprint:
       default: mdi:washing-machine
       selector: { icon: {} }
     color:
-      name: Colour
+      name: Color
       default: "#2196F3"
       selector: { text: {} }
     url:
@@ -388,7 +388,7 @@ actions:
         value_template: "{{ not hidden }}"
     then:
       - choose:
-          - alias: Ready (remote start on, waiting for a programme or Start)
+          - alias: Ready (remote start on, waiting for a program or Start)
             conditions:
               - condition: template
                 value_template: "{{ phase == 'ready' and prev != 'ready' }}"

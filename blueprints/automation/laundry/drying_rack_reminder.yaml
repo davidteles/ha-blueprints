@@ -382,7 +382,7 @@ actions:
                   - condition: template
                     value_template: "{{ no_choice == 'indoors' }}"
                 then:
-                  - alias: Count it as indoors straight away (v1.9.0 behaviour)
+                  - alias: Count it as indoors straight away (v1.9.0 behavior)
                     action: input_select.select_option
                     target: { entity_id: "{{ place_entity }}" }
                     data: { option: "{{ indoor }}" }

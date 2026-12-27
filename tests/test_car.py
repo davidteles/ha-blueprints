@@ -75,7 +75,7 @@ async def test_booked_toggle_is_checked_at_start(hass, helpers, notify, load_blu
 
 @pytest.mark.parametrize("units", [METRIC_SYSTEM, US_CUSTOMARY_SYSTEM])
 @pytest.mark.parametrize(("degrees", "alerts"), [(0.0008, 0), (0.0012, 1)])  # 89 m and 133 m
-async def test_unlocked_distance_is_in_metres_everywhere(hass, load_blueprint, notify, later, units, degrees, alerts):
+async def test_unlocked_distance_is_in_meters_everywhere(hass, load_blueprint, notify, later, units, degrees, alerts):
     hass.config.units = units
     hass.states.async_set("lock.car", "locked")
     hass.states.async_set("device_tracker.car", "not_home", {"latitude": 10.0, "longitude": 10.0})

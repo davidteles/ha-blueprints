@@ -124,7 +124,7 @@ async def test_answer_outside_after_waiting(hass, rack):
 
 
 @pytest.mark.parametrize("rack_inputs", [{"no_choice": "indoors"}])
-async def test_v19_behaviour_counts_it_as_indoors(hass, rack):
+async def test_v19_behavior_counts_it_as_indoors(hass, rack):
     await _hang(hass)
     assert hass.states.get(PLACE).state == "Indoors"
     assert len(rack["dehum_on"]) == 1
