@@ -86,7 +86,19 @@ async def settle(hass: HomeAssistant, rounds: int = 30) -> None:
 
     hass.async_block_till_done() would wait for an automation that is sitting in
     a 30-minute delay, which never ends while the clock is frozen.
+
+    The first time a scene is restored, for example, Home Assistant loads code in
+    another thread. That takes real time, so wait for such jobs too (a job is a
+    plain future; a waiting automation is a Task).
     """
+    for _ in range(2):
+        for _ in range(rounds):
+            await asyncio.sleep(0)
+        while jobs := [job for job in (*hass._tasks, *hass._background_tasks) if not isinstance(job, asyncio.Task)]:
+            await asyncio.wait(jobs)
+            for _ in range(rounds):
+                await asyncio.sleep(0)
+        await hass.async_add_import_executor_job(bool)  # imports run one at a time: this one comes last
     for _ in range(rounds):
         await asyncio.sleep(0)
 
