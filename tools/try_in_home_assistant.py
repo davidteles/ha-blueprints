@@ -4,7 +4,7 @@
     python3 tools/try_in_home_assistant.py                 the newest Home Assistant
     python3 tools/try_in_home_assistant.py --ha 2026.11.2  another version
     python3 tools/try_in_home_assistant.py --links         also import every blueprint from its README link
-    python3 tools/try_in_home_assistant.py --evening       also a whole evening of the away simulation (50 minutes)
+    python3 tools/try_in_home_assistant.py --evening       also how the away simulation ends the evening (18 minutes)
 
 It starts a throw-away Home Assistant that only this computer can reach. Its devices are stand-ins:
 helpers and template entities. It saves every blueprint of this folder there, makes automations from the
@@ -113,7 +113,7 @@ def stand_in_home(port: int) -> dict:
 
     is_on = "{{ is_state('input_boolean.v_%s', 'on') }}"
     online = "{{ is_state('input_boolean.v_%s_offline', 'off') }}"
-    for name in ("hall", "landing", "storage", "ceiling", "strip", "shelf", "cellar", "attic", "living", "kitchen", "bedroom"):
+    for name in ("hall", "landing", "storage", "ceiling", "strip", "shelf", "cellar", "attic", "living", "kitchen", "lounge", "bedroom"):
         toggles[f"v_{name}"] = {}
         numbers[f"v_{name}"] = {"min": 0, "max": 255}
         add("light", name, state=is_on % name, level="{{ states('input_number.v_%s') | int(255) }}" % name,
@@ -262,7 +262,10 @@ class Home:
 
     async def state(self, entity_id: str) -> dict:
         async with self.session.get(f"{self.url}/api/states/{entity_id}", headers=self.headers) as answer:
-            return await answer.json() if answer.status == 200 else {"state": None, "attributes": {}}
+            if answer.status == 404:
+                return {"state": None, "attributes": {}}
+            answer.raise_for_status()  # such as 401: the sign-in lasts 30 minutes
+            return await answer.json()
 
     async def becomes(self, entity_id: str, wanted: str, within: float = 6, attribute: str | None = None) -> bool:
         end = time.time() + within
@@ -493,30 +496,33 @@ EVENING = False
 
 
 async def away_simulation(home: Home) -> list:
-    """The first light comes on when the evening starts. With --evening: the whole evening."""
-    now = datetime.now(ZONE)
-    start = (now + timedelta(seconds=75)).replace(second=0, microsecond=0)
-    bedtime = start + timedelta(minutes=31)
-    # Its random minutes come from the date and its name. Take a name with an early start and a short night light.
+    """The first lights come on when the evening starts. With --evening: also how another evening ends."""
+    start = (datetime.now(ZONE) + timedelta(seconds=75)).replace(second=0, microsecond=0)
     evening = (start - timedelta(hours=6)).strftime("%Y-%m-%d")
 
     def minutes(name: str, key: str, below: int) -> int:
         return int(md5(f"{evening}automation.{name}{key}".encode()).hexdigest()[:8], 16) % below
 
-    name = next(name for name in (f"away_simulation_{i}" for i in range(100_000))
-                if (minutes(name, "m1", 6), minutes(name, "e1", 4), minutes(name, "f1", 21)) == (0, 0, 0))
+    async def simulation(called: str, begins: datetime, **lights) -> None:
+        # Its random minutes come from the date and its name. Take a name with no extra minutes and a short night light.
+        name = next(name for name in (f"{called}_{i}" for i in range(100_000))
+                    if not any(minutes(name, key, below) for key, below in (("m1", 6), ("n1", 6), ("e1", 4), ("f1", 21))) and minutes(name, "a1", 56) >= 6)
+        await home.automation("presence/away_simulation.yaml", name, not_before=begins.strftime("%H:%M:00"), bedtime=(begins + timedelta(minutes=31)).strftime("%H:%M:00"),
+                              spread=1, empty_for={"seconds": 0}, only_while="input_boolean.away", **lights)
+
     await home.set(away=True)
-    await home.automation("presence/away_simulation.yaml", name, main_lights=["light.living"], other_lights=["light.kitchen"], bedtime_lights=["light.bedroom"],
-                          not_before=start.strftime("%H:%M:00"), bedtime=bedtime.strftime("%H:%M:00"), spread=1, empty_for={"seconds": 0}, only_while="input_boolean.away")
-    left = (start - datetime.now(ZONE)).total_seconds()
-    steps = [("before the evening: dark", await home.still("light.living", "off", max(left - 3, 0))),
-             ("the evening starts: the living room light comes on", await home.becomes("light.living", "on", 12))]
+    await simulation("away_simulation", start, main_lights=["light.living"], other_lights=["light.kitchen"])
+    if EVENING:  # this one began half an hour ago, with the lounge light on
+        await simulation("away_simulation_end", start - timedelta(minutes=30), main_lights=["light.lounge"], bedtime_lights=["light.bedroom"])
+        await home.do("light.turn_on", "light.lounge")
+    dark = await home.still("light.living", "off", max((start - datetime.now(ZONE)).total_seconds() - 3, 0)) and await home.becomes("light.kitchen", "off", 0)
+    steps = [("before the evening: dark", dark),
+             ("the evening starts: the living room and the kitchen light come on", await home.becomes("light.living", "on", 12) and await home.becomes("light.kitchen", "on", 3))]
     if EVENING:
-        async def bedtime_light() -> bool:
-            return await home.becomes("light.bedroom", "on", 40 * 60) and await home.becomes("light.living", "off", 0)
-        kitchen, bedroom = await asyncio.gather(home.becomes("light.kitchen", "on", 32 * 60), bedtime_light())
-        steps += [("the kitchen has its turn", kitchen), ("bedtime: the living room goes dark, then the bedroom light comes on", bedroom),
-                  ("and off for the night", await home.becomes("light.bedroom", "off", 20 * 60) and await home.becomes("light.kitchen", "off", 0))]
+        lit = await home.becomes("light.lounge", "on", 0) and await home.becomes("light.bedroom", "off", 0)
+        steps += [("bedtime: the lounge goes dark", lit and await home.becomes("light.lounge", "off", 75)),
+                  ("a minute later the bedroom light comes on", await home.still("light.bedroom", "off", 1) and await home.becomes("light.bedroom", "on", 75)),
+                  ("and goes off for the night", await home.still("light.bedroom", "on", 14 * 60) and await home.becomes("light.bedroom", "off", 90))]
     return steps
 
 
