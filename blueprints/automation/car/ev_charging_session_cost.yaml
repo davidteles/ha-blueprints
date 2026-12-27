@@ -5,7 +5,8 @@ blueprint:
     app. This adds up each session's cost at **Home Assistant's own live
     electricity price**: every time the session's energy grows, the new kWh
     are charged at the price of that moment. A new session (its energy drops
-    back) starts from zero again.
+    back) starts from zero again. Energy added while the charger was offline
+    is counted when it comes back, at the price of that moment.
 
 
     It also remembers the last finished session as "kWh|km|timestamp" in a
@@ -47,7 +48,7 @@ blueprint:
       selector: { entity: { domain: input_text } }
 
 mode: queued
-max: 20
+max: 100
 
 variables:
   price_entity: !input price
@@ -56,12 +57,14 @@ variables:
   range_entity: !input session_range
   last_entity: !input last_session
   charging_state: !input charging_state
+  was_offline: "{{ trigger.from_state is none or trigger.from_state.state in ['unavailable', 'unknown'] }}"
 
 triggers:
   - trigger: state
     entity_id: !input session_energy
     to: null
     id: energy
+  # Back from "unavailable" counts too: the session may have ended meanwhile.
   - trigger: state
     entity_id: !input charging
     not_to: [unavailable, unknown]
@@ -75,37 +78,51 @@ actions:
             id: energy
           - condition: template
             value_template: >-
-              {{ trigger.from_state is not none and is_number(trigger.from_state.state)
-                 and is_number(trigger.to_state.state) and is_number(states(price_entity)) }}
+              {{ (trigger.from_state is not none and is_number(trigger.from_state.state))
+                 or trigger.to_state.state | float(1) == 0 }}
         sequence:
+          - alias: The charger went offline → wait for its next reading and count from there
+            wait_template: "{{ is_number(trigger.to_state.state) or is_number(states(energy_entity)) }}"
+          - alias: No price right now → give it 10 minutes
+            wait_template: "{{ is_number(states(price_entity)) }}"
+            timeout: { minutes: 10 }
           - variables:
-              old: "{{ trigger.from_state.state | float }}"
-              new: "{{ trigger.to_state.state | float }}"
-              price: "{{ states(price_entity) | float }}"
+              old: "{{ trigger.from_state.state | float(0) if trigger.from_state is not none else 0 }}"
+              new: "{{ (trigger.to_state.state if is_number(trigger.to_state.state) else states(energy_entity)) | float }}"
+              has_price: "{{ is_number(states(price_entity)) }}"
+              price: "{{ states(price_entity) | float(0) }}"
               acc: "{{ states(cost_entity) | float(0) }}"
-          - if:
-              - condition: template
-                value_template: "{{ new < old - 0.01 }}"
-            then:
-              - action: input_number.set_value
-                target: { entity_id: "{{ cost_entity }}" }
-                data: { value: "{{ (new * price) | round(3) }}" }
-            else:
-              - condition: template
-                value_template: "{{ new > old }}"
-              - action: input_number.set_value
-                target: { entity_id: "{{ cost_entity }}" }
-                data: { value: "{{ (acc + (new - old) * price) | round(3) }}" }
+          - condition: template
+            value_template: "{{ new == 0 or has_price }}"
+          - choose:
+              - alias: A new session (its energy dropped back)
+                conditions: "{{ new == 0 or new < old - 0.01 }}"
+                sequence:
+                  - action: input_number.set_value
+                    target: { entity_id: "{{ cost_entity }}" }
+                    data: { value: "{{ (new * price) | round(3) if new > 0 else 0 }}" }
+              - alias: More energy in this session
+                conditions: "{{ new > old }}"
+                sequence:
+                  - action: input_number.set_value
+                    target: { entity_id: "{{ cost_entity }}" }
+                    data: { value: "{{ (acc + (new - old) * price) | round(3) }}" }
       - alias: Charging stopped → remember the session
         conditions:
           - condition: trigger
             id: charging_changed
           - condition: template
             value_template: >-
-              {{ last_entity | length > 0 and trigger.from_state is not none
-                 and trigger.from_state.state == charging_state and trigger.to_state.state != charging_state }}
+              {{ last_entity | length > 0 and trigger.to_state.state != charging_state
+                 and (was_offline or trigger.from_state.state == charging_state) }}
         sequence:
           - delay: { seconds: 30 }
+          - variables:
+              kwh: "{{ states(energy_entity) | float(0) }}"
+              stored: "{{ (states(last_entity) ~ '|').split('|')[0] | float(-1) }}"
+          # Never store "unavailable". After a dropout, store only a session that isn't there yet.
+          - condition: template
+            value_template: "{{ kwh > 0 and (not was_offline or kwh != stored) }}"
           - action: input_text.set_value
             target: { entity_id: "{{ last_entity }}" }
             data:

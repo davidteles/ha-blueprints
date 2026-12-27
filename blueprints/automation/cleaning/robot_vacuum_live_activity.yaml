@@ -17,8 +17,9 @@ blueprint:
     text entity), and if the robot stays paused, heading home or stuck for an
     hour without any change, or keeps "cleaning" while the cleaned area stops
     growing for an hour, the card closes by itself so it doesn't sit on the
-    lock screen for hours. A long clean that keeps making progress keeps its
-    card and still ends with "finished". Keep your normal error alerts
+    lock screen for hours. The same goes for a robot that is offline for an
+    hour; a shorter dropout leaves the card as it is. A long clean that keeps
+    making progress keeps its card and still ends with "finished". Keep your normal error alerts
     for that case. Live Activities can't have buttons; for *pause / continue*,
     tap the card to open a dashboard, or use the *Robot vacuum: pause or
     continue* script blueprint in a widget.
@@ -164,6 +165,7 @@ variables: &live_vars
     {{ has_area and (states(area_entity) in ['unknown', 'unavailable']
        or (now() - states[area_entity].last_changed).total_seconds() >= stuck_s | int(3600)) }}
   vac: "{{ states(vac_entity) }}"
+  offline: "{{ vac in ['unavailable', 'unknown'] }}"
   area: "{{ (states(area_entity) | float(0) | round(0) | int) if has_area else 0 }}"
   prev: "{{ states(phase_entity) }}"
   mins: >-
@@ -182,6 +184,8 @@ variables: &live_vars
     {{ p if vac == 'error' and p not in ['', '0', 'none', 'None', 'unknown', 'unavailable'] else '' }}
   phase: >-
     {% if trigger.id == 'close' %}none
+    {#- Offline: keep the card as it is, unless it lasts too long in the middle of a clean. #}
+    {% elif offline and not (trigger.id == 'stuck' and prev == 'cleaning') %}{{ prev }}
     {#- Stuck for too long: close the card and keep it closed until the robot is
         back on its dock, so it can't come back. #}
     {#- While cleaning, "stuck" means the cleaned area stopped growing: a long clean
@@ -204,10 +208,10 @@ variables: &live_vars
   old_tags: ["{{ tag_base }}_cleaning", "{{ tag_base }}_done"]
 
 triggers:
+  # Also when it comes back online: the clean may have ended meanwhile.
   - trigger: state
     entity_id: !input vacuum
     not_to: [unknown, unavailable]
-    not_from: [unknown, unavailable]
     id: state
   - trigger: state
     entity_id: !input area
@@ -220,7 +224,7 @@ triggers:
     id: close
   - trigger: state
     entity_id: !input vacuum
-    to: [cleaning, returning, paused, error]
+    to: [cleaning, returning, paused, error, unavailable]
     for: !input stuck_after
     id: stuck
   - alias: The cleaned area stopped growing (only counts while cleaning)
@@ -307,6 +311,12 @@ actions:
                 message: clear_notification
                 data: { tag: "{{ repeat.item }}" }
       - stop: Closes sent again
+  - alias: The robot is offline → leave the card as it is
+    if:
+      - condition: template
+        value_template: "{{ offline and phase == prev }}"
+    then:
+      - stop: No data from the robot right now
   - alias: The job is over (finished card timed out, or stuck) → close the card
     if:
       - condition: template
@@ -379,7 +389,7 @@ actions:
                     value_template: >-
                       {{ prev != 'cleaning' or trigger.id in ['problem', 'style']
                          or (trigger.id == 'state' and trigger.from_state is not none
-                             and trigger.from_state.state != trigger.to_state.state) }}
+                             and trigger.from_state.state not in ['unavailable', 'unknown', trigger.to_state.state]) }}
                   - action: "{{ notify_action }}"
                     data:
                       title: "{{ head }}"

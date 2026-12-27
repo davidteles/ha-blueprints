@@ -9,19 +9,20 @@ blueprint:
 
 
     Use the same sensors as your Energy dashboard: total_increasing energy
-    sensors and, if you have them, their cost sensors.
+    sensors and, if you have them, their cost sensors. Gas can also be a volume
+    (m³, ft³…); energy in Wh or MWh is shown in kWh.
   domain: automation
   source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/energy/monthly_energy_summary.yaml
   input:
     electricity:
-      name: Electricity energy (kWh)
+      name: Electricity energy
       selector: { entity: { domain: sensor, device_class: energy } }
     electricity_cost:
       name: Electricity cost (optional)
       default: []
       selector: { entity: { domain: sensor } }
     gas:
-      name: Gas energy (optional)
+      name: Gas used, energy or volume (optional)
       default: []
       selector: { entity: { domain: sensor } }
     gas_cost:
@@ -59,6 +60,10 @@ variables:
   x: !input extra
   x_label: !input extra_label
   cur: !input currency
+  # Energy is read in kWh; a gas meter in m³ or ft³ keeps its own unit.
+  g_unit: >-
+    {% set u = state_attr(g, 'unit_of_measurement') if g else none %}
+    {{ u if u in ['m³', 'ft³', 'CCF', 'MCF', 'L'] else 'kWh' }}
   notify_action: !input notify_action
   ids: "{{ [e, ec, g, gc, x] | reject('eq', []) | reject('eq', '') | list }}"
   this_start: "{{ today_at('00:00').replace(day=1) }}"
@@ -81,6 +86,7 @@ actions:
       end_time: "{{ this_start }}"
       period: month
       types: [change]
+      units: { energy: kWh }
     response_variable: last
   - action: recorder.get_statistics
     data:
@@ -89,6 +95,7 @@ actions:
       end_time: "{{ last_start }}"
       period: month
       types: [change]
+      units: { energy: kWh }
     response_variable: prev
   - variables:
       L: >-
@@ -104,7 +111,7 @@ actions:
         {%- macro change(now_v, before) -%}{%- if before > 0 %} ({{ '+' if now_v >= before else '' }}{{ ((now_v - before) / before * 100) | round(0) | int }}% vs {{ prev_month }}){%- endif -%}{%- endmacro -%}
         {%- set lines = ['**⚡ Electricity:** ' ~ (L.get(e, 0) | round(0) | int) ~ ' kWh'
              ~ ((' · ' ~ cur ~ '%.2f' % L.get(ec, 0) ~ change(L.get(ec, 0), P.get(ec, 0))) if ec else change(L.get(e, 0), P.get(e, 0)))] -%}
-        {%- if g -%}{%- set lines = lines + ['**🔥 Gas:** ' ~ (L.get(g, 0) | round(0) | int) ~ ' kWh'
+        {%- if g -%}{%- set lines = lines + ['**🔥 Gas:** ' ~ (L.get(g, 0) | round(0) | int) ~ ' ' ~ g_unit
              ~ ((' · ' ~ cur ~ '%.2f' % L.get(gc, 0) ~ change(L.get(gc, 0), P.get(gc, 0))) if gc else change(L.get(g, 0), P.get(g, 0)))] -%}{%- endif -%}
         {%- if x -%}{%- set lines = lines + ['**' ~ x_label ~ ':** ' ~ (L.get(x, 0) | round(1)) ~ ' kWh'] -%}{%- endif -%}
         {%- if total > 0 -%}{%- set lines = lines + ['**Total: ' ~ cur ~ '%.2f' % total ~ '**' ~ change(total, total_prev)] -%}{%- endif -%}

@@ -382,7 +382,7 @@ actions:
                   - condition: template
                     value_template: "{{ no_choice == 'indoors' }}"
                 then:
-                  - alias: Count it as indoors straight away (v1.9.0 behaviour)
+                  - alias: Count it as indoors straight away (v1.9.0 behavior)
                     action: input_select.select_option
                     target: { entity_id: "{{ place_entity }}" }
                     data: { option: "{{ indoor }}" }
@@ -457,6 +457,16 @@ actions:
                 - action: "{{ repeat.item }}"
                   continue_on_error: true
                   data: { message: clear_notification, data: { tag: laundry-rain } }
+          - if:
+              - condition: template
+                value_template: "{{ has_place }}"
+            then:
+              - repeat:
+                  for_each: "{{ all_targets }}"
+                  sequence:
+                    - action: "{{ repeat.item }}"
+                      continue_on_error: true
+                      data: { message: clear_notification, data: { tag: laundry-place } }
       - alias: Phone answer → set the dropdown
         conditions:
           - condition: template
@@ -473,6 +483,22 @@ actions:
                 - action: "{{ repeat.item }}"
                   continue_on_error: true
                   data: { message: clear_notification, data: { tag: laundry-place } }
+
+  - alias: >-
+      Answered on a dashboard or by voice → the question leaves the phones (when it
+      counts as indoors by itself, only Outside is an answer)
+    if:
+      - condition: template
+        value_template: >-
+          {{ tid == 'place_changed' and has_place and is_state(on_rack_entity, 'on')
+             and (trigger.to_state.state == outside or (trigger.to_state.state == indoor and no_choice != 'indoors')) }}
+    then:
+      - repeat:
+          for_each: "{{ all_targets }}"
+          sequence:
+            - action: "{{ repeat.item }}"
+              continue_on_error: true
+              data: { message: clear_notification, data: { tag: laundry-place } }
 
   - alias: Indoors while on the rack → dehumidifier on, rain alert off
     if:
@@ -527,12 +553,13 @@ actions:
       - variables:
           rain_at: >-
             {%- set ns = namespace(t='') -%}
+            {%- set inch = 25.4 if state_attr(weather_entity, 'precipitation_unit') == 'in' else 1 -%}
             {%- for f in (fc[weather_entity].forecast if fc and weather_entity in fc else []) if not ns.t -%}
               {%- set dt = as_local(as_datetime(f.datetime)) -%}
               {%- if dt <= now() + timedelta(minutes=warn_minutes | int) and dt + timedelta(hours=1) > now()
                     and (f.condition in ['rainy', 'pouring', 'lightning-rainy', 'snowy-rainy', 'hail']
                          or (f.precipitation_probability | default(0) | float(0)) >= 60
-                         or (f.precipitation | default(0) | float(0)) >= 0.2) -%}
+                         or (f.precipitation | default(0) | float(0)) * inch >= 0.2) -%}
                 {%- set ns.t = 'now' if dt <= now() else dt.strftime('%H:%M') -%}
               {%- endif -%}
             {%- endfor -%}{{ ns.t }}

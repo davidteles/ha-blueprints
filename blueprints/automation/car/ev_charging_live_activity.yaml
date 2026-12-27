@@ -23,6 +23,7 @@ blueprint:
     With a wall charger status, charging at home starts the card as soon as the
     charger starts (car data can arrive minutes later), and unplugging never
     flashes a short "plugged in" card while the car's sensors catch up.
+    While the car's data is offline, the card stays as it is.
 
 
     Each phase is its own Live Activity, so a long wait for cheap hours can't hit
@@ -86,7 +87,10 @@ blueprint:
       selector: { entity: { domain: sensor } }
     charger_empty_values:
       name: '"No car connected" charger values'
-      description: Separated by commas. Upper/lower case doesn't matter.
+      description: >-
+        Separated by commas. Upper/lower case doesn't matter. Leave out a comma
+        that is part of a status: *Locked, car connected* is written *Locked
+        car connected*.
       default: Ready, Locked, available, disconnected, not_connected
       selector: { text: {} }
     charger_car_values:
@@ -94,7 +98,7 @@ blueprint:
       description: >-
         Charger states that mean a car is connected (so the card starts at once,
         before the car reports). Separated by commas.
-      default: Charging, Paused, Scheduled, Waiting for car demand, Waiting, Locked, car connected, connected, charging, suspended_ev, suspended_evse
+      default: Charging, Discharging, Paused, Scheduled, Waiting for car demand, Waiting, Waiting in queue by Power Sharing, Waiting in queue by Power Boost, Waiting in queue by Eco-Smart, Locked car connected, connected, suspended_ev, suspended_evse
       selector: { text: {} }
     charger_charging_values:
       name: '"Charging" charger values'
@@ -121,8 +125,8 @@ blueprint:
       default: []
       selector: { entity: { domain: [sensor, number] } }
     power:
-      name: Charging power, kW (optional)
-      description: From the car or the wall charger.
+      name: Charging power (optional)
+      description: From the car or the wall charger, in W or kW.
       default: []
       selector: { entity: { domain: sensor } }
     range:
@@ -191,8 +195,10 @@ variables: &live_vars
   location_entity: !input car_location
   empty_input: !input charger_empty_values
   empty_list: "{{ empty_input.split(',') | map('trim') | map('lower') | reject('eq', '') | list }}"
+  # The lists are split at commas, so a comma inside a status is dropped first.
+  charger_state: "{{ states(charger_entity) | lower | replace(',', '') if charger_entity not in ['', none, []] else '' }}"
   charger_empty: >-
-    {{ charger_entity not in ['', none, []] and states(charger_entity) | lower in empty_list
+    {{ charger_state in empty_list
        and (location_entity in ['', none, []] or is_state(location_entity, 'home')) }}
   car_input: !input charger_car_values
   car_list: "{{ car_input.split(',') | map('trim') | map('lower') | reject('eq', '') | list }}"
@@ -203,7 +209,6 @@ variables: &live_vars
   charger_here: >-
     {{ charger_entity not in ['', none, []]
        and (location_entity in ['', none, []] or not is_state(location_entity, 'not_home')) }}
-  charger_state: "{{ states(charger_entity) | lower if charger_entity not in ['', none, []] else '' }}"
   charger_car: "{{ charger_here and charger_state in car_list }}"
   charger_charging: "{{ charger_car and charger_state in chg_list }}"
   charger_done: "{{ charger_car and charger_state in done_list }}"
@@ -246,15 +251,23 @@ variables: &live_vars
     {% if charger_car %}{{ true }}
     {% elif charger_empty or cs in not_plugged_list %}{{ false }}
     {% else %}{{ charging or (b == 'on' if b in ['on', 'off'] else cs in plugged_list) }}{% endif %}
+  # The car's data is offline and neither the cable sensor nor the charger can tell: keep the card as it is.
+  unsure: >-
+    {{ cs in ['unavailable', 'unknown'] and not charger_car and not charger_empty
+       and not (plug_entity not in ['', none, []] and is_state(plug_entity, 'off')) }}
+  soc_known: "{{ is_number(states(battery_entity)) }}"
   soc: "{{ states(battery_entity) | float(0) | round(0) | int }}"
   target: "{{ (states(limit_entity) | float(100) | round(0) | int) if limit_entity not in ['', none, []] else 100 }}"
-  kw_raw: "{{ (states(power_entity) | float(0) | round(1)) if power_entity not in ['', none, []] else 0 }}"
+  kw_raw: >-
+    {{ (states(power_entity) | float(0) / (1000 if state_attr(power_entity, 'unit_of_measurement') == 'W' else 1)) | round(1)
+       if power_entity not in ['', none, []] else 0 }}
   kw: "{{ (kw_raw | round(0) | int) if kw_raw >= 20 else kw_raw }}"
   km: "{{ (states(range_entity) | float(0) | round(0) | int) if range_entity not in ['', none, []] else 0 }}"
   km_unit: "{{ (state_attr(range_entity, 'unit_of_measurement') or 'km') if range_entity not in ['', none, []] else '' }}"
   prev: "{{ states(phase_entity) }}"
   phase: >-
-    {% if not plugged %}none
+    {% if unsure %}{{ prev }}
+    {% elif not plugged %}none
     {% elif charging %}charging
     {% elif prev in ['charging', 'charged'] and (soc >= target - 1 or cs == 'conserving' or charger_done) %}charged
     {% else %}waiting{% endif %}
@@ -268,10 +281,10 @@ variables: &live_vars
     {{ (t >= quiet_start or t < quiet_end) if quiet_start > quiet_end else (quiet_start <= t < quiet_end) }}
 
 triggers:
-  - trigger: state
+  - alias: The charging state changed, or is back after a dropout
+    trigger: state
     entity_id: !input charging_state
     not_to: [unknown, unavailable]
-    not_from: [unknown, unavailable]
   - alias: Cable plugged / unplugged (1 min, so short 'unknown' flaps are ignored)
     trigger: state
     entity_id: !input plug
@@ -376,6 +389,12 @@ actions:
                 message: clear_notification
                 data: { tag: "{{ repeat.item }}" }
       - stop: Closes sent again
+  - alias: The car's data is offline → leave the card as it is
+    if:
+      - condition: template
+        value_template: "{{ unsure }}"
+    then:
+      - stop: No data from the car right now
   - alias: Phase changed → close the previous Live Activity
     if:
       - condition: template
@@ -402,9 +421,9 @@ actions:
               card_title: >-
                   {{ {'waiting': '🔌 ' ~ name ~ ' plugged in', 'charging': '⚡ ' ~ name ~ ' charging', 'charged': '✅ ' ~ name ~ ' charged'}[phase] }}
               card_message: >-
-                  {% if phase == 'waiting' %}{{ ('Already at ' ~ soc ~ '%') if soc >= target - 1 else ('Waiting to charge · ' ~ soc ~ '% → ' ~ target ~ '%') }}{{ (' · ' ~ range_text) if range_text else '' }}
+                  {% if phase == 'waiting' %}{{ ('Waiting to charge to ' ~ target ~ '%') if not soc_known else ('Already at ' ~ soc ~ '%') if soc >= target - 1 else ('Waiting to charge · ' ~ soc ~ '% → ' ~ target ~ '%') }}{{ (' · ' ~ range_text) if range_text else '' }}
                   {%- elif phase == 'charging' %}{% if left > 0 %}{{ (left ~ ' min') if left < 60 else ((left // 60) ~ ' h ' ~ '%02d' % (left % 60) ~ ' min') }} left · {{ target }}% at {{ (now() + timedelta(minutes=left)).strftime('%H:%M') }}{% else %}Charging to {{ target }}%{% endif %}{{ (' · ' ~ kw ~ ' kW') if kw > 0 else '' }}{{ (' · ' ~ range_text) if range_text else '' }}
-                  {%- else %}{{ soc }}%{{ (' · ' ~ range_text) if range_text else '' }} · unplug when you go{% endif %}
+                  {%- else %}{{ (soc ~ '%') if soc_known else 'Done' }}{{ (' · ' ~ range_text) if range_text else '' }} · unplug when you go{% endif %}
           - if:
               - condition: template
                 value_template: "{{ style == 'normal' }}"
@@ -434,7 +453,7 @@ actions:
                     silent: "{{ phase != 'charged' or phase == prev or quiet }}"
                     progress: "{{ soc }}"
                     progress_max: "{{ [target, soc, 1] | max }}"
-                    critical_text: "{{ soc }}%"
+                    critical_text: "{{ (soc ~ '%') if soc_known else {'waiting': 'Waiting', 'charging': 'Charging'}.get(phase, 'Done') }}"
                     notification_icon: "{{ 'mdi:ev-plug-type2' if phase == 'waiting' else 'mdi:car-electric' }}"
                     notification_icon_color: "{{ '#FF9800' if phase == 'waiting' else '#4CAF50' }}"
                     progress_bar_color: "{{ '#FF9800' if phase == 'waiting' else '#4CAF50' }}"
@@ -449,7 +468,7 @@ actions:
             continue_on_error: true
             data:
               title: "✅ {{ name }} charged"
-              message: "{{ soc }}%{{ (' · ' ~ km ~ ' ' ~ km_unit) if km > 0 else '' }} · unplug when you go"
+              message: "{{ (soc ~ '%') if soc_known else 'Done' }}{{ (' · ' ~ km ~ ' ' ~ km_unit) if km > 0 else '' }} · unplug when you go"
               data: { tag: "{{ tag_base }}_hidden_done", url: "{{ url }}" }
       - alias: The job is over → show cards again next time
         if:

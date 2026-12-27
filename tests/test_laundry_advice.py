@@ -67,6 +67,13 @@ async def test_advice_rain_later_is_indoors_with_the_time(hass, advice):
     assert a[0] == "indoors" and a[1] == f"Rain likely around {when}" and a[3] == when
 
 
+async def test_advice_rain_in_inches(hass, advice):
+    """0.1 in is 2.5 mm: not a dry day."""
+    hass.states.async_set(MET, "cloudy", {"precipitation_unit": "in"})
+    advice[MET] = _hours(0, [{"precipitation": 0}, {"precipitation": 0}, {"precipitation": 0.1}, {"precipitation": 0}])
+    assert (await _refresh(hass))[0] == "indoors"
+
+
 async def test_advice_unknown_chances_never_count_as_dry(hass, advice):
     advice[LOCAL] = _hours(0, [{"precipitation_probability": -99}] * 4)  # IPMA's "unknown"
     a = await _refresh(hass)

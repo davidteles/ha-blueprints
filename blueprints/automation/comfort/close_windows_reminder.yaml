@@ -62,9 +62,9 @@ blueprint:
       selector: { entity: { domain: zone } }
     windows:
       name: Windows to watch (optional)
-      description: Leave empty to watch every window sensor that belongs to a room.
+      description: Leave empty to watch every window sensor that belongs to a room. Balcony doors can be picked too.
       default: []
-      selector: { entity: { domain: binary_sensor, device_class: window, multiple: true } }
+      selector: { entity: { domain: binary_sensor, device_class: [window, door, opening], multiple: true } }
     exclude:
       name: Window sensors to ignore (optional)
       description: E.g. a "window open" guess from a thermostat.
@@ -115,32 +115,18 @@ blueprint:
       default: notify.notify
       selector: { text: {} }
 
-mode: queued
-max: 5
+mode: restart
 
 trigger_variables:
-  chosen_t: !input windows
-  exclude_t: !input exclude
   rain_now_t: !input rain_now
 
 triggers:
   - trigger: time_pattern
     minutes: /5
-    id: check
   - trigger: template
     value_template: >-
       {% set g = states(rain_now_t) if rain_now_t else 'unknown' %}
       {{ g == 'on' or (g | is_number and g | float > 0) }}
-    id: check
-  - trigger: template
-    value_template: >-
-      {% set ns = namespace(n=0) %}
-      {% for s in states.binary_sensor | selectattr('attributes.device_class', 'defined')
-           | selectattr('attributes.device_class', 'eq', 'window') %}
-      {% if (s.entity_id in chosen_t if chosen_t | count > 0 else area_id(s.entity_id) and s.entity_id not in exclude_t)
-            and s.state == 'on' %}{% set ns.n = ns.n + 1 %}{% endif %}
-      {% endfor %}{{ ns.n == 0 }}
-    id: closed
 
 variables:
   notify_action: !input notify_action
@@ -204,43 +190,34 @@ variables:
     {{ (d.hours | default(0) | int * 3600 + d.minutes | default(0) | int * 60 + d.seconds | default(0) | int) if d is mapping else 0 }}
 
 conditions:
-  - condition: or
-    conditions:
-      - alias: Every window closed, take the reminder away
-        condition: and
-        conditions:
-          - condition: trigger
-            id: closed
-          - condition: template
-            value_template: "{{ clear_when_closed }}"
-      - alias: A reason, someone home, not too soon
-        condition: and
-        conditions:
-          - condition: trigger
-            id: check
-          - condition: numeric_state
-            entity_id: !input home_zone
-            above: 0
-          - condition: template
-            value_template: "{{ reason | trim != '' and (watched | count == 0 or open_windows | count > 0) }}"
-          - condition: template
-            value_template: >-
-              {% set last = this.attributes.last_triggered %}
-              {{ last is none or (now() - last).total_seconds() >= quiet_seconds | int }}
+  - alias: Someone is home
+    condition: numeric_state
+    entity_id: !input home_zone
+    above: 0
+  - alias: A window is open and there is a reason to close it
+    condition: template
+    value_template: "{{ reason | trim != '' and (watched | count == 0 or open_windows | count > 0) }}"
+  # The last run is always the last reminder: closing the windows never starts a run.
+  - alias: Not too soon after the last reminder
+    condition: template
+    value_template: >-
+      {% set last = this.attributes.last_triggered %}
+      {{ last is none or (now() - last).total_seconds() >= quiet_seconds | int }}
 
 actions:
-  - if:
-      - condition: trigger
-        id: closed
-    then:
-      - action: "{{ notify_action }}"
-        data:
-          message: clear_notification
-          data: { tag: close-windows }
-    else:
-      - action: "{{ notify_action }}"
-        data:
-          title: "🪟 Close the {{ 'window' if open_names | count == 1 else 'windows' }}"
-          message: >-
-            {{ (reason | trim)[:1] | upper ~ (reason | trim)[1:] }}.{% if open_names | count > 0 %} Open: {{ open_names[:-1] | join(', ') ~ (' and ' if open_names | count > 1 else '') ~ open_names[-1] }}.{% endif %}
-          data: { tag: close-windows }
+  - action: "{{ notify_action }}"
+    data:
+      title: "🪟 Close the {{ 'window' if open_names | count == 1 else 'windows' }}"
+      message: >-
+        {{ (reason | trim)[:1] | upper ~ (reason | trim)[1:] }}.{% if open_names | count > 0 %} Open: {{ open_names[:-1] | join(', ') ~ (' and ' if open_names | count > 1 else '') ~ open_names[-1] }}.{% endif %}
+      data: { tag: close-windows }
+  - condition: template
+    value_template: "{{ clear_when_closed and open_windows | count > 0 }}"
+  - alias: Wait until every window is closed (one that went offline doesn't count as closed)
+    wait_template: >-
+      {{ open_windows | reject('is_state', 'off') | list | count == 0
+         and watched | select('is_state', 'on') | list | count == 0 }}
+  - action: "{{ notify_action }}"
+    data:
+      message: clear_notification
+      data: { tag: close-windows }

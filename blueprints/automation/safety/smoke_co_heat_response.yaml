@@ -8,6 +8,10 @@ blueprint:
     rings even on silent.
 
 
+    For a **gas** alarm it only warns (phone and speakers) and switches nothing:
+    a light switch or a motor can make a spark.
+
+
     Ignores the alarm's self-tests if you give it the test sensors, and changes
     from unavailable (a reconnecting alarm doesn't count).
   domain: automation
@@ -15,7 +19,7 @@ blueprint:
   input:
     alarms:
       name: Alarm sensors
-      description: Smoke, CO and/or heat binary sensors.
+      description: Smoke, CO, gas and/or heat binary sensors.
       selector:
         entity:
           multiple: true
@@ -57,8 +61,9 @@ blueprint:
       default: notify.notify
       selector: { text: {} }
 
-mode: single
-max_exceeded: silent
+# A second alarm (carbon monoxide after smoke, say) has its own turn.
+mode: queued
+max: 10
 
 variables:
   ignore_list: !input ignore_while
@@ -71,11 +76,12 @@ variables:
   notify_action: !input notify_action
   kind: >-
     {% set dc = trigger.to_state.attributes.device_class | default('') %}
-    {{ 'co' if dc in ['carbon_monoxide', 'gas'] else 'heat' if dc == 'heat' else 'smoke' }}
+    {{ {'carbon_monoxide': 'co', 'gas': 'gas', 'heat': 'heat'}.get(dc, 'smoke') }}
   where: "{{ area_name(trigger.entity_id) or trigger.to_state.name }}"
   spoken: >-
     {{ {'smoke': 'Warning! Smoke detected in the ' ~ where ~ '. Please leave the house now.',
         'co': 'Warning! Carbon monoxide detected. Open the windows and leave the house now.',
+        'gas': 'Warning! Gas detected in the ' ~ where ~ '. Do not touch light switches. Leave the house now and call for help from outside.',
         'heat': 'Warning! High heat detected in the ' ~ where ~ '. Please check the house now.'}[kind] }}
 
 triggers:
@@ -93,40 +99,51 @@ actions:
   - action: "{{ notify_action }}"
     continue_on_error: true
     data:
-      title: "🔥 {{ {'smoke': 'Smoke', 'co': 'Carbon monoxide', 'heat': 'Heat'}[kind] }} alarm"
-      message: "{{ trigger.to_state.name }} went off at {{ now().strftime('%H:%M') }}."
+      title: "🔥 {{ {'smoke': 'Smoke', 'co': 'Carbon monoxide', 'gas': 'Gas', 'heat': 'Heat'}[kind] }} alarm"
+      message: "{{ trigger.to_state.name }} went off at {{ now().strftime('%H:%M') }}.{{ ' No flames and no light switches; call for help from outside.' if kind == 'gas' }}"
       data:
-        tag: safety-alarm
+        tag: "safety-alarm-{{ trigger.entity_id }}"
         push: { sound: { name: default, critical: 1, volume: 1.0 } }
         ttl: 0
         priority: high
-  - if:
+        channel: alarm_stream
+  - alias: Lights and blinds, but never with gas in the air
+    if:
       - condition: template
-        value_template: "{{ escape_target not in [none, {}, ''] }}"
+        value_template: "{{ kind != 'gas' }}"
     then:
-      - action: light.turn_on
-        target: !input escape_lights
-        data: { brightness_pct: 100 }
-        continue_on_error: true
-  - if:
-      - condition: template
-        value_template: "{{ red_target not in [none, {}, ''] }}"
-    then:
-      - action: light.turn_on
-        target: !input red_lights
-        data: { rgb_color: [255, 0, 0], brightness_pct: 100 }
-        continue_on_error: true
-  - repeat:
-      for_each: "{{ covers }}"
-      sequence:
-        - if:
-            - condition: template
-              value_template: "{{ state_attr(repeat.item, 'current_position') | int(0) < cover_position | int }}"
-          then:
-            - action: cover.set_cover_position
-              target: { entity_id: "{{ repeat.item }}" }
-              data: { position: "{{ cover_position | int }}" }
-              continue_on_error: true
+      - if:
+          - condition: template
+            value_template: "{{ escape_target not in [none, {}, ''] }}"
+        then:
+          - action: light.turn_on
+            target: !input escape_lights
+            data: { brightness_pct: 100 }
+            continue_on_error: true
+      - if:
+          - condition: template
+            value_template: "{{ red_target not in [none, {}, ''] }}"
+        then:
+          - action: light.turn_on
+            target: !input red_lights
+            data: { rgb_color: [255, 0, 0], brightness_pct: 100 }
+            continue_on_error: true
+      - repeat:
+          for_each: "{{ covers }}"
+          sequence:
+            - choose:
+                - alias: A simple blind that doesn't know its position
+                  conditions: "{{ state_attr(repeat.item, 'current_position') is none }}"
+                  sequence:
+                    - action: cover.open_cover
+                      target: { entity_id: "{{ repeat.item }}" }
+                      continue_on_error: true
+                - conditions: "{{ state_attr(repeat.item, 'current_position') | int(0) < cover_position | int }}"
+                  sequence:
+                    - action: cover.set_cover_position
+                      target: { entity_id: "{{ repeat.item }}" }
+                      data: { position: "{{ cover_position | int }}" }
+                      continue_on_error: true
   - if:
       - condition: template
         value_template: "{{ tts_entity | length > 0 and speakers | length > 0 }}"

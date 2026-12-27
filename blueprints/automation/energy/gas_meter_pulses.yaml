@@ -22,8 +22,10 @@ blueprint:
       description: The reed/door sensor on the meter.
       selector: { entity: { domain: binary_sensor } }
     debounce:
-      name: Ignore pulses shorter than
-      description: Filters contact bounce.
+      name: Contact bounce
+      description: >-
+        A pulse counts once the contact has been open this long. Keep it short:
+        with a time longer than the gap between two pulses, gas goes uncounted.
       default: { milliseconds: 500 }
       selector: { duration: { enable_millisecond: true } }
     total:

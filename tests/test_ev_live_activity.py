@@ -143,3 +143,83 @@ async def test_resend_is_best_effort_a_reload_drops_it(hass, ev, later):
     await later(minutes=2)
     await later(minutes=8)
     assert _cleared(ev).count("live_car_charging") == 1, "no resend after a reload"
+
+
+# --- Wall charger names, offline car data, units ----------------------------------
+
+@pytest.mark.parametrize("start", [{STATE: "connect_cable", PLUG: "off", CHARGER: "Ready", CAR: "home", LEFT: ("unknown", "min")}])
+async def test_locked_charger_without_a_car_shows_nothing(hass, ev, later):
+    hass.states.async_set(CHARGER, "Locked")
+    await later(minutes=10)
+    assert not _cards(ev)
+
+
+@pytest.mark.parametrize("start", [{STATE: "connect_cable", PLUG: "off", CHARGER: "Ready", CAR: "home", LEFT: ("unknown", "min")}])
+async def test_locked_charger_with_a_car_shows_plugged_in(hass, ev, later):
+    """Wallbox says "Locked, car connected": that comma is not a separator."""
+    hass.states.async_set(CHARGER, "Locked, car connected")
+    await later(seconds=1)
+    assert _cards(ev)[-1][0] == "🔌 Car plugged in"
+
+
+async def test_card_stays_as_it_is_while_the_car_is_offline(hass, ev, later):
+    hass.states.async_set(STATE, "charging")
+    await later(minutes=11)
+    cards, cleared = len(_cards(ev)), _cleared(ev).count("live_car_charging")
+    for entity in (STATE, PLUG, BATTERY, POWER, LEFT):
+        hass.states.async_set(entity, "unavailable")
+    await later(minutes=30)
+    assert hass.states.get(PHASE).state == "charging"
+    assert len(_cards(ev)) == cards, f"nothing sent without data: {_cards(ev)[cards:]}"
+    assert _cleared(ev).count("live_car_charging") == cleared, "the card is not closed"
+
+
+async def test_charged_card_survives_a_dropout(hass, ev, later):
+    hass.states.async_set(STATE, "charging")
+    await later(seconds=20)
+    hass.states.async_set(BATTERY, "80", {"device_class": "battery", "unit_of_measurement": "%"})
+    hass.states.async_set(STATE, "ready_for_charging")
+    await later(seconds=20)
+    assert hass.states.get(PHASE).state == "charged"
+    for entity in (STATE, PLUG, BATTERY):
+        hass.states.async_set(entity, "unavailable")
+    await later(minutes=30)
+    hass.states.async_set(BATTERY, "80", {"device_class": "battery", "unit_of_measurement": "%"})
+    hass.states.async_set(PLUG, "on")
+    hass.states.async_set(STATE, "ready_for_charging")
+    await later(minutes=10)
+    assert hass.states.get(PHASE).state == "charged"
+    assert {title for title, _ in _cards(ev)[-2:]} == {"✅ Car charged"}
+
+
+async def test_unplugged_while_offline_closes_the_card_when_it_is_back(hass, ev, later):
+    hass.states.async_set(STATE, "charging")
+    await later(seconds=20)
+    hass.states.async_set(STATE, "unavailable")
+    hass.states.async_set(PLUG, "unavailable")
+    await later(minutes=5)
+    hass.states.async_set(STATE, "connect_cable")
+    await later(seconds=1)
+    assert hass.states.get(PHASE).state == "none"
+    assert _cleared(ev)[-1] == "live_car_charging"
+
+
+@pytest.mark.parametrize("start", [{STATE: "unavailable", PLUG: "unavailable", CHARGER: "Ready", CAR: "home", LEFT: ("unavailable", "min")}])
+async def test_charger_card_without_car_data_never_says_0_percent(hass, ev, later):
+    hass.states.async_set(BATTERY, "unavailable")
+    hass.states.async_set(CHARGER, "Scheduled")
+    await later(seconds=20)
+    hass.states.async_set(CHARGER, "Charging")
+    await later(seconds=20)
+    hass.states.async_set(CHARGER, "Waiting for car demand")
+    await later(seconds=20)
+    assert [title for title, _ in _cards(ev)] == ["🔌 Car plugged in", "⚡ Car charging", "✅ Car charged"]
+    assert not any("0% →" in message or message.startswith("0%") for _, message in _cards(ev)), _cards(ev)
+    assert "0%" not in {c.data["data"].get("critical_text") for c in ev}
+
+
+async def test_power_in_watts_is_shown_in_kilowatts(hass, ev, later):
+    hass.states.async_set(POWER, "7360", {"unit_of_measurement": "W", "device_class": "power"})
+    hass.states.async_set(STATE, "charging")
+    await later(seconds=20)
+    assert " · 7.4 kW" in _cards(ev)[-1][1], _cards(ev)[-1][1]

@@ -124,7 +124,7 @@ async def test_answer_outside_after_waiting(hass, rack):
 
 
 @pytest.mark.parametrize("rack_inputs", [{"no_choice": "indoors"}])
-async def test_v19_behaviour_counts_it_as_indoors(hass, rack):
+async def test_v19_behavior_counts_it_as_indoors(hass, rack):
     await _hang(hass)
     assert hass.states.get(PLACE).state == "Indoors"
     assert len(rack["dehum_on"]) == 1
@@ -242,3 +242,23 @@ async def test_hung_after_the_cutoff_reminds_the_next_evening(hass, rack, later,
     assert not [c for c in rack["rack_notify"] if c.data.get("title") == "👕 Laundry on the drying rack"]
     await later(hours=1, minutes=5)  # next day 20:05
     assert _btn(rack["rack_notify"], "LAUNDRY_RACK_DONE")
+
+
+async def test_outside_rain_forecast_in_inches(hass, rack, later):
+    hass.states.async_set(WEATHER, "cloudy", {"precipitation_unit": "in"})
+    rack["set_forecast"]([{"datetime": dt_util.now().isoformat(), "condition": "cloudy", "precipitation": 0.1}])
+    await _hang(hass, "Outside")
+    assert _titles(rack["alex"]) == ["☔ Rain now — the laundry is outside"]
+
+
+@pytest.mark.parametrize("answer", ["dashboard", "put away"])
+async def test_the_question_leaves_the_phone_when_it_is_answered_elsewhere(hass, rack, answer):
+    await _hang(hass)
+    assert _titles(rack["alex"]) == ["👕 Laundry hung — where is it drying?"]
+    if answer == "dashboard":
+        await hass.services.async_call("input_select", "select_option", {"entity_id": PLACE, "option": "Outside"}, blocking=True)
+    else:
+        await hass.services.async_call("input_boolean", "turn_off", {"entity_id": ON_RACK}, blocking=True)
+    for _ in range(4):
+        await hass.async_block_till_done()
+    assert {"message": "clear_notification", "data": {"tag": "laundry-place"}} in [c.data for c in rack["alex"]]

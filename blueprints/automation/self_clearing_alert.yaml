@@ -38,9 +38,9 @@ triggers:
     to: "on"
     for: !input delay
     id: problem
+  # From any state: the sensor may have been offline when the problem was solved.
   - trigger: state
     entity_id: !input problem
-    from: "on"
     to: "off"
     id: cleared
 variables:

@@ -242,3 +242,43 @@ async def test_an_unavailable_area_is_not_progress(hass, robot, later):
     await later(minutes=31)
     assert hass.states.get(PHASE).state == "stale"
     assert TAG in _cleared(robot)
+
+
+# --- The robot goes offline in the middle of a clean --------------------------------
+
+async def test_offline_robot_keeps_its_card(hass, robot, later):
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=30)
+    hass.states.async_set(VAC, "unavailable")
+    await later(minutes=11)  # past both resends of the closes
+    assert TAG not in _cleared(robot)
+    assert hass.states.get(PHASE).state == "cleaning"
+
+
+async def test_clean_that_ends_while_offline_still_finishes(hass, robot, later):
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=30)
+    hass.states.async_set(VAC, "unavailable")
+    await later(minutes=20)
+    hass.states.async_set(VAC, "docked")
+    await later(seconds=1)
+    assert _cards(robot)[-1].data["title"] == "✅ Robot finished"
+
+
+async def test_robot_offline_for_an_hour_closes_the_card(hass, robot, later):
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=30)
+    hass.states.async_set(VAC, "unavailable")
+    await later(minutes=61)
+    assert TAG in _cleared(robot)
+    hass.states.async_set(VAC, "docked")
+    await later(seconds=1)
+    assert hass.states.get(PHASE).state == "none"
+
+
+async def test_docked_robot_going_offline_does_nothing(hass, robot, later):
+    hass.states.async_set(VAC, "unavailable")
+    await later(minutes=61)
+    hass.states.async_set(VAC, "docked")
+    await later(seconds=1)
+    assert not _cards(robot)

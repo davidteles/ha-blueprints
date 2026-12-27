@@ -2,8 +2,9 @@ blueprint:
   name: Safety sensor offline
   description: >-
     A leak, smoke, door or window sensor that is offline can't warn you. If one
-    stays unavailable for a while you get a message, and another when it's back
-    (only if it had really been gone for that long).
+    stays unavailable for a while (or still is, that long after Home Assistant
+    started) you get a message, and another when it's back (only if it had
+    really been gone for that long).
 
 
     The message says **which integration** it belongs to, when it was last
@@ -25,9 +26,11 @@ blueprint:
       default: notify.notify
       selector: { text: {} }
 
-mode: queued
+mode: parallel
+max: 50
 
 variables:
+  sensors: !input sensors
   notify_action: !input notify_action
   labels:
     zha: Zigbee
@@ -39,18 +42,6 @@ variables:
     shelly: Shelly
     esphome: ESPHome
     tuya: Tuya (cloud)
-  # The integration's type, never its title (titles can contain account e-mails).
-  entry: "{{ config_entry_id(trigger.entity_id) or '' }}"
-  domain: "{{ config_entry_attr(entry, 'domain') if entry else '' }}"
-  via: "{{ labels.get(domain, domain | replace('_', ' ') | title) if domain else '' }}"
-  # Everything from the same integration entry (two Zigbee sticks stay apart).
-  siblings: >-
-    {%- set ns = namespace(e=[]) -%}
-    {%- if entry -%}{%- for s in states if config_entry_id(s.entity_id) == entry and s.domain not in ['update', 'button'] -%}
-    {%- set ns.e = ns.e + [s.entity_id] -%}{%- endfor -%}{%- endif -%}
-    {{ ns.e }}
-  down: "{{ siblings | select('is_state', 'unavailable') | list | count }}"
-  whole: "{{ siblings | count >= 4 and (down | int) >= (siblings | count) * 0.6 }}"
   heard: "{{ as_local(trigger.from_state.last_reported).strftime('%H:%M') if trigger.id == 'offline' and trigger.from_state is not none else '' }}"
   wait_input: !input wait
   wait_s: >-
@@ -68,25 +59,58 @@ triggers:
     from: unavailable
     not_to: unknown
     id: back
+  # A sensor that is already offline when Home Assistant starts never becomes unavailable.
+  - trigger: homeassistant
+    event: start
+    id: start
 
 conditions:
   - condition: template
     value_template: >-
-      {{ trigger.id == 'offline'
+      {{ trigger.id != 'back'
          or (now() - trigger.from_state.last_changed).total_seconds() >= wait_s | int }}
 
 actions:
-  - action: "{{ notify_action }}"
-    data:
-      title: "{{ ('⚠️ ' ~ trigger.to_state.name ~ ' offline') if trigger.id == 'offline' else ('✅ ' ~ trigger.to_state.name ~ ' back') }}"
-      message: >-
-        {% if trigger.id == 'offline' -%}
-        {%- set head = [via, ('last heard ' ~ heard) if heard else ''] | select | join(', ') -%}
-        {{ (head[:1] | upper ~ head[1:]) if head else 'Offline' }}. Its alerts won't reach you until it reconnects.
-        {%- if whole %} {{ down }} of {{ siblings | count }} {{ via }} entities are offline too, so the {{ via }} integration (or its cloud or hub) is the problem, not this sensor.
-        {%- elif domain in ['zha', 'zwave_js', 'matter'] %} Only this device: usually a weak {{ via }} signal (a mains-powered {{ via }} device nearby relays it) or a flat battery.
-        {%- elif via %} Only this device on {{ via }}: check its power and connection.{% endif %}
-        {%- else -%}
-        Back online{{ (' (' ~ via ~ ')') if via }}; its alerts work again.
-        {%- endif %}
-      data: { tag: "offline-{{ trigger.entity_id }}" }
+  - if:
+      - condition: trigger
+        id: start
+    then:
+      - delay: !input wait
+  - repeat:
+      # After a start: the ones that have been offline all that time.
+      for_each: >-
+        {% if trigger.id == 'start' %}
+        {% set ns = namespace(e=[]) %}
+        {% for s in sensors if is_state(s, 'unavailable') and (now() - states[s].last_changed).total_seconds() >= wait_s | int %}
+        {% set ns.e = ns.e + [s] %}{% endfor %}{{ ns.e }}
+        {% else %}{{ [trigger.entity_id] }}{% endif %}
+      sequence:
+        - variables:
+            sensor: "{{ repeat.item }}"
+            name: "{{ states[repeat.item].name }}"
+            # The integration's type, never its title (titles can contain account e-mails).
+            entry: "{{ config_entry_id(repeat.item) or '' }}"
+            domain: "{{ config_entry_attr(entry, 'domain') if entry else '' }}"
+            via: "{{ labels.get(domain, domain | replace('_', ' ') | title) if domain else '' }}"
+            # Everything from the same integration entry (two Zigbee sticks stay apart).
+            siblings: >-
+              {%- set ns = namespace(e=[]) -%}
+              {%- if entry -%}{%- for s in states if config_entry_id(s.entity_id) == entry and s.domain not in ['update', 'button'] -%}
+              {%- set ns.e = ns.e + [s.entity_id] -%}{%- endfor -%}{%- endif -%}
+              {{ ns.e }}
+            down: "{{ siblings | select('is_state', 'unavailable') | list | count }}"
+            whole: "{{ siblings | count >= 4 and (down | int) >= (siblings | count) * 0.6 }}"
+        - action: "{{ notify_action }}"
+          data:
+            title: "{{ ('✅ ' ~ name ~ ' back') if trigger.id == 'back' else ('⚠️ ' ~ name ~ ' offline') }}"
+            message: >-
+              {% if trigger.id != 'back' -%}
+              {%- set head = [via, ('last heard ' ~ heard) if heard else ''] | select | join(', ') -%}
+              {{ (head[:1] | upper ~ head[1:]) if head else 'Offline' }}. Its alerts won't reach you until it reconnects.
+              {%- if whole %} {{ down }} of {{ siblings | count }} {{ via }} entities are offline too, so the {{ via }} integration (or its cloud or hub) is the problem, not this sensor.
+              {%- elif domain in ['zha', 'zwave_js', 'matter'] %} Only this device: usually a weak {{ via }} signal (a mains-powered {{ via }} device nearby relays it) or a flat battery.
+              {%- elif via %} Only this device on {{ via }}: check its power and connection.{% endif %}
+              {%- else -%}
+              Back online{{ (' (' ~ via ~ ')') if via }}; its alerts work again.
+              {%- endif %}
+            data: { tag: "offline-{{ sensor }}" }

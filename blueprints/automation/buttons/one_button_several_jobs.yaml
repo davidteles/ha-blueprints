@@ -6,10 +6,15 @@ blueprint:
 
 
     Works with any button that shows up as an **event entity** in Home
-    Assistant (Shelly, Matter, Hue, Z-Wave, Zigbee…). Different brands name
-    their presses differently, so each press type accepts a list of names; the
-    defaults cover the common ones. To see your button's names, open the event
-    entity and press it: the attribute *event_type* shows what it sent.
+    Assistant (Shelly, Matter, Hue, HomeKit, Z-Wave, SmartThings, Zigbee…).
+    Different brands name their presses differently, so each press type accepts
+    a list of names; the defaults cover the common ones. To see your button's
+    names, open the event entity and press it: the attribute *event_type* shows
+    what it sent.
+
+
+    Some buttons (Hue, Matter) report one press twice, when you push and when
+    you let go. The job still runs only once.
   domain: automation
   source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/buttons/one_button_several_jobs.yaml
   input:
@@ -38,19 +43,22 @@ blueprint:
       input:
         single_names:
           name: '"Single" names'
-          default: single, multi_press_1, press, short_release, initial_press
+          default: single, multi_press_1, press, short_release, initial_press, single_press, single_push, pushed, KeyPressed
           selector: { text: {} }
         double_names:
           name: '"Double" names'
-          default: double, multi_press_2, double_press
+          default: double, multi_press_2, double_press, double_push, pushed_2x, KeyPressed2x
           selector: { text: {} }
         triple_names:
           name: '"Triple" names'
-          default: triple, multi_press_3, triple_press
+          default: triple, multi_press_3, triple_press, triple_push, pushed_3x, KeyPressed3x
           selector: { text: {} }
         long_names:
           name: '"Long" names'
-          default: long, long_press, long_release, hold
+          description: >-
+            Z-Wave repeats *KeyHeldDown* while you hold, so the default is
+            *KeyReleased*: the job runs once, when you let go.
+          default: long, long_press, long_release, hold, long_push, held, KeyReleased
           selector: { text: {} }
 
 mode: queued
@@ -61,21 +69,34 @@ variables:
   d_in: !input double_names
   t_in: !input triple_names
   l_in: !input long_names
-  press: "{{ trigger.to_state.attributes.event_type | default('') }}"
+  single_list: "{{ s_in.lower().split(',') | map('trim') | list }}"
+  double_list: "{{ d_in.lower().split(',') | map('trim') | list }}"
+  triple_list: "{{ t_in.lower().split(',') | map('trim') | list }}"
+  long_list: "{{ l_in.lower().split(',') | map('trim') | list }}"
+  press: "{{ trigger.to_state.attributes.event_type | default('', true) | lower }}"
+  can_send: "{{ trigger.to_state.attributes.event_types | default([], true) | map('lower') | list }}"
+  # The same press reported twice (push and let go): one of the two is enough.
+  duplicate: >-
+    {{ (press == 'initial_press' and 'short_release' in can_send and 'short_release' in single_list)
+       or (press == 'long_release' and 'long_press' in can_send and 'long_press' in long_list) }}
 
 triggers:
+  # From "unknown" is a real press: the first one ever. From "unavailable" is the button coming back.
   - trigger: state
     entity_id: !input button
-    not_from: [unavailable, unknown]
+    not_from: [unavailable]
     not_to: [unavailable, unknown]
+
+conditions:
+  - "{{ not duplicate }}"
 
 actions:
   - choose:
-      - conditions: "{{ press in s_in.split(',') | map('trim') | list }}"
+      - conditions: "{{ press in single_list }}"
         sequence: !input single
-      - conditions: "{{ press in d_in.split(',') | map('trim') | list }}"
+      - conditions: "{{ press in double_list }}"
         sequence: !input double
-      - conditions: "{{ press in t_in.split(',') | map('trim') | list }}"
+      - conditions: "{{ press in triple_list }}"
         sequence: !input triple
-      - conditions: "{{ press in l_in.split(',') | map('trim') | list }}"
+      - conditions: "{{ press in long_list }}"
         sequence: !input long

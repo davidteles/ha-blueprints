@@ -5,7 +5,8 @@ blueprint:
     and ticked off — counts how often each item appears, and writes the most
     frequent ones into a Text helper as "Milk|Eggs|✓Bread|…". Items already on
     the list get a ✓. Dashboard buttons can then show your real top items, and
-    the companion script "Shopping — add a buy-again item" adds one with a tap.
+    the companion script "Shopping — add a buy-again item" adds one with a tap
+    (with its standard setting, every purchase counts here).
 
 
     Works with any to-do list that keeps ticked-off items (Local To-do, the

@@ -1,9 +1,10 @@
 blueprint:
   name: Shopping — add a buy-again item (or any item) without duplicates
   description: >-
-    Adds an item to your shopping list. If the same item is already there but
-    ticked off, it is reopened instead of added twice — so the list keeps one
-    line per item and its history stays useful for "buy again".
+    Adds an item to your shopping list, unless it is already on it. An item you
+    ticked off before gets a new line, so every purchase counts for "buy again".
+    Prefer one line per item? Choose to reopen the ticked-off line instead; the
+    ranking then can't tell what you buy most.
 
 
     Call it with `slot: 3` to add the third item of the "Buy again" ranking
@@ -17,8 +18,18 @@ blueprint:
     ranking:
       name: '"Buy again" Text helper'
       selector: { entity: { domain: input_text } }
+    ticked_off:
+      name: An item you ticked off before
+      default: new_line
+      selector:
+        select:
+          options:
+            - { value: new_line, label: 'Add a new line, so every purchase counts for "buy again"' }
+            - { value: reopen, label: Reopen the old line (one line per item) }
 
-mode: parallel
+# One at a time: a double tap finds the item the first tap added.
+mode: queued
+max: 20
 
 fields:
   slot:
@@ -33,6 +44,7 @@ fields:
 variables:
   todo_list: !input todo_list
   ranking: !input ranking
+  ticked_off: !input ticked_off
   name: >-
     {% if slot is defined and slot %}
       {% set parts = states(ranking).split('|') %}{% set i = slot | int - 1 %}
@@ -56,9 +68,12 @@ sequence:
   - choose:
       - alias: Already on the list → nothing to do
         conditions: "{{ existing | selectattr('status', 'eq', 'needs_action') | list | count > 0 }}"
-        sequence: []
-      - alias: Ticked off before → reopen it
-        conditions: "{{ existing | count > 0 }}"
+        sequence:
+          - variables: { result: { result: already, item: "{{ name }}" } }
+          - stop: Already on the list
+            response_variable: result
+      - alias: Ticked off before, one line per item → reopen it
+        conditions: "{{ ticked_off == 'reopen' and existing | count > 0 }}"
         sequence:
           - action: todo.update_item
             target: { entity_id: "{{ todo_list }}" }
@@ -69,3 +84,6 @@ sequence:
       - action: todo.add_item
         target: { entity_id: "{{ todo_list }}" }
         data: { item: "{{ name[:1] | upper ~ name[1:] }}" }
+  - variables: { result: { result: added, item: "{{ name }}" } }
+  - stop: Added
+    response_variable: result

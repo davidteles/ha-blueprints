@@ -3,8 +3,11 @@ blueprint:
   description: >-
     On a hot afternoon with nobody home, bring the sunny side's blinds down —
     not all the way, so plants still get light. They open again when the sun
-    is off the windows, or as soon as someone comes home. Only blinds this
-    automation lowered are opened again, so it never fights you.
+    is off the windows, or as soon as someone comes home.
+
+
+    It never fights you: a blind that is already lower stays where it is, and
+    only blinds still standing where this automation put them are opened again.
 
 
     **Create first:** a Toggle helper, e.g. "Blinds lowered for heat".
@@ -57,6 +60,17 @@ variables:
   flag: !input flag
   guest_switch: !input guest_switch
   guest_home: "{{ guest_switch not in ['', none, []] and is_state(guest_switch, 'on') }}"
+  # Higher than the target: these are lowered.
+  higher: >-
+    {% set ns = namespace(c=[]) %}
+    {% for c in covers if state_attr(c, 'current_position') | float(-1) > position | float %}{% set ns.c = ns.c + [c] %}{% endfor %}
+    {{ ns.c }}
+  # Still (about) where they were put, or on their way there: these are opened again.
+  lowered: >-
+    {% set ns = namespace(c=[]) %}
+    {% for c in covers if is_state(c, 'closing')
+         or (state_attr(c, 'current_position') | float(-100) - position | float) | abs <= 5 %}{% set ns.c = ns.c + [c] %}{% endfor %}
+    {{ ns.c }}
 
 triggers:
   - trigger: numeric_state
@@ -104,12 +118,10 @@ actions:
           - condition: template
             value_template: "{{ is_state(flag, 'off') }}"
           - condition: template
-            value_template: >-
-              {{ covers | map('state_attr', 'current_position') | select('is_number')
-                 | select('gt', position | int) | list | count > 0 }}
+            value_template: "{{ higher | count > 0 }}"
         sequence:
           - action: cover.set_cover_position
-            target: { entity_id: "{{ covers }}" }
+            target: { entity_id: "{{ higher }}" }
             data: { position: "{{ position | int }}" }
           - action: input_boolean.turn_on
             target: { entity_id: "{{ flag }}" }
@@ -127,8 +139,10 @@ actions:
                 entity_id: sun.sun
                 state: above_horizon
         sequence:
-          - action: cover.open_cover
-            target: { entity_id: "{{ covers }}" }
+          - if: "{{ lowered | count > 0 }}"
+            then:
+              - action: cover.open_cover
+                target: { entity_id: "{{ lowered }}" }
           - action: input_boolean.turn_off
             target: { entity_id: "{{ flag }}" }
       - alias: Sunset → your evening automations take over

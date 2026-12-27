@@ -61,7 +61,7 @@ blueprint:
       selector: { entity: { domain: [sensor, binary_sensor] } }
     rain_last_hour:
       name: Rain in the last hour (optional)
-      description: A sensor with the rain of the last hour (mm). 0.2 mm or more counts as recent rain.
+      description: A sensor with the rain of the last hour (mm or in). 0.2 mm or more counts as recent rain.
       default: []
       selector: { entity: { domain: sensor } }
     window:
@@ -155,11 +155,12 @@ actions:
         {%- set dw_end = [end, dry_end] | max -%}
         {%- for w in forecasts -%}
           {%- set cov = namespace(n=0) -%}
+          {%- set inch = 25.4 if state_attr(w, 'precipitation_unit') == 'in' else 1 -%}
           {%- for f in ((fc[w].forecast if fc is defined and fc and w in fc else []) or []) -%}
             {%- set t = as_local(as_datetime(f.datetime)) -%}
+            {%- set mm = f.precipitation * inch if f.precipitation is number else none -%}
             {%- if t < end and t + timedelta(hours=1) > now() -%}
               {%- set p = f.precipitation_probability | default(none) -%}
-              {%- set mm = f.precipitation | default(none) -%}
               {%- set p_ok = p is number and p >= 0 -%}
               {%- set mm_ok = mm is number -%}
               {%- if p_ok or mm_ok -%}{%- set cov.n = cov.n + 1 -%}{%- endif -%}
@@ -170,14 +171,15 @@ actions:
               {%- endif -%}
             {%- endif -%}
             {%- if t < dw_end and t + timedelta(hours=1) > now() and f.humidity is number -%}
-              {%- set ns.rows = ns.rows + [[t, f.humidity, f.condition == 'fog' or f.condition in rainy or (f.precipitation | default(0) | float(0)) >= wet_amount | float]] -%}
+              {%- set ns.rows = ns.rows + [[t, f.humidity, f.condition == 'fog' or f.condition in rainy or (mm or 0) >= wet_amount | float]] -%}
             {%- endif -%}
           {%- endfor -%}
           {%- set ns.best = [ns.best, cov.n] | max -%}
         {%- endfor -%}
         {%- set gauge = states(rain_now) if rain_now not in ['', none, []] else 'unavailable' -%}
         {%- set raining = (rain_now.startswith('binary_sensor.') and gauge == 'on') or (gauge | is_number and gauge | float > 0) -%}
-        {%- set recent = rain_last_hour not in ['', none, []] and states(rain_last_hour) | float(0) >= 0.2 -%}
+        {%- set recent = rain_last_hour not in ['', none, []] and states(rain_last_hour) | float(0)
+              * (25.4 if state_attr(rain_last_hour, 'unit_of_measurement') == 'in' else 1) >= 0.2 -%}
         {%- set rh_now = states(outdoor_humidity) | float(-1) if outdoor_humidity not in ['', none, []] else -1 -%}
         {%- set fog_now = forecasts | select('is_state', 'fog') | list | count > 0 -%}
         {%- set rh_avg = ((ns.rows | map(attribute=1) | sum) / (ns.rows | count)) | round(0) | int if ns.rows else -1 -%}

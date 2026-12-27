@@ -181,3 +181,16 @@ async def test_live_style_still_updates_every_step(hass, robot, later):
         hass.states.async_set(AREA, str(m2), {"unit_of_measurement": "m²"})
         await later(seconds=20)
     assert len(_cards(robot)) >= 3
+
+
+@pytest.mark.parametrize("style", [NORMAL])
+async def test_vacuum_normal_style_stays_quiet_through_a_dropout(hass, robot, later):
+    """Back online with the same status is not a new status."""
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=20)
+    sent = len(_cards(robot))
+    hass.states.async_set(VAC, "unavailable")
+    await later(minutes=3)
+    hass.states.async_set(VAC, "cleaning")
+    await later(seconds=1)
+    assert sent == 1 and len(_cards(robot)) == sent

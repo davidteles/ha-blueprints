@@ -11,7 +11,7 @@ blueprint:
     a washer, dryer or dishwasher through its cycle:
 
 
-    **🧺 Ready** while remote start is on, waiting for a programme or Start
+    **🧺 Ready** while remote start is on, waiting for a program or Start
     (optional) → **⏰ programmed** (delayed start) with the expected finish
     time →
     **running** with the stage, a progress bar, a countdown and "N min left ·
@@ -89,7 +89,7 @@ blueprint:
       selector: { entity: {} }
     ready_text:
       name: Ready message
-      default: Waiting for a programme or Start
+      default: Waiting for a program or Start
       selector: { text: {} }
     completion_time:
       name: Completion time sensor (optional)
@@ -148,7 +148,7 @@ blueprint:
       default: mdi:washing-machine
       selector: { icon: {} }
     color:
-      name: Colour
+      name: Color
       default: "#2196F3"
       selector: { text: {} }
     url:
@@ -237,12 +237,17 @@ variables: &live_vars
   ready_on: >-
     {{ ready_entity not in ['', none, []] and is_state(ready_entity, 'on')
        and (power_ent in ['', none, []] or states(power_ent) not in ['off', 'unavailable', 'unknown']) }}
+  # Offline in the middle of a cycle (not switched off): keep the card as it is.
+  held: >-
+    {{ job in ['unavailable', 'unknown'] and prev in ['programmed', 'running']
+       and (power_ent in ['', none, []] or states(power_ent) != 'off') }}
   phase: >-
     {% if trigger.id == 'emptied' and prev == 'done' %}{{ 'ready' if ready_on else 'none' }}
     {% elif trigger.id == 'close_maybe' and waiting_entity in ['', none, []] %}none
     {#- Restarts cancel the timed close above; the 5-minute tick catches it up. #}
     {% elif trigger.id == 'tick' and prev == 'done' and waiting_entity in ['', none, []]
        and has_since and now().timestamp() - since_ts >= done_for_s | float(1800) %}none
+    {% elif held %}{{ prev }}
     {% elif job in programmed_list %}programmed
     {% elif job in keep_list %}{{ prev if prev in ['programmed', 'running'] else ('ready' if ready_on else 'none') }}
     {% elif job in running_list %}running
@@ -361,6 +366,12 @@ actions:
                 message: clear_notification
                 data: { tag: "{{ repeat.item }}" }
       - stop: Closes sent again
+  - alias: The machine is offline → leave the card as it is
+    if:
+      - condition: template
+        value_template: "{{ held }}"
+    then:
+      - stop: No data from the machine right now
   - alias: Phase changed → close the previous Live Activity
     if:
       - condition: template
@@ -377,7 +388,7 @@ actions:
         value_template: "{{ not hidden }}"
     then:
       - choose:
-          - alias: Ready (remote start on, waiting for a programme or Start)
+          - alias: Ready (remote start on, waiting for a program or Start)
             conditions:
               - condition: template
                 value_template: "{{ phase == 'ready' and prev != 'ready' }}"

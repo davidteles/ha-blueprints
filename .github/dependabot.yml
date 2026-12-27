@@ -10,5 +10,8 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    ignore:
+      # Must match the Home Assistant version of the test tools (see requirements_test.txt).
+      - dependency-name: habluetooth
     commit-message:
       prefix: chore

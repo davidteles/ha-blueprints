@@ -3,7 +3,10 @@ blueprint:
   description: >-
     Sends a phone notification when your weather-warning sensor reaches a level
     you care about (for example orange or red), updates the same notification
-    when the level changes, and removes it when the warning is over.
+    when the level changes, and removes it when the warning is over or drops
+    below those levels. A level that starts while the sensor is offline is sent
+    as soon as it is back. After a restart of Home Assistant an active warning
+    is shown again, quietly unless it is the last level of your list.
 
 
     Works with any sensor whose state is a warning level, such as the warning
@@ -19,10 +22,6 @@ blueprint:
     levels:
       name: Notify for these levels (exactly as the sensor reports them)
       default: [orange, red]
-      selector: { text: { multiple: true } }
-    clear_levels:
-      name: Levels that mean "no warning" (the notification is removed)
-      default: [green]
       selector: { text: { multiple: true } }
     text_attribute:
       name: Attribute with the warning text (optional)
@@ -42,25 +41,44 @@ mode: queued
 variables:
   sensor: !input warning_sensor
   levels: !input levels
-  clear_levels: !input clear_levels
   text_attribute: !input text_attribute
   type_attribute: !input type_attribute
   notify_action: !input notify_action
-  level: "{{ trigger.to_state.state | lower }}"
   wanted: "{{ levels | map('lower') | list }}"
-  clear: "{{ clear_levels | map('lower') | list }}"
-  icon: "{{ {'red': '🔴', 'orange': '🟠', 'yellow': '🟡'}.get(level, '⚠️') }}"
-  kind: "{{ state_attr(sensor, type_attribute) if type_attribute else '' }}"
-  detail: "{{ state_attr(sensor, text_attribute) if text_attribute else '' }}"
+  # The level before this change, or before the sensor went offline ('' after a start).
+  before: "{{ trigger.from_state.state | lower if trigger.id != 'start' and trigger.from_state is not none else '' }}"
 
 triggers:
   - trigger: state
     entity_id: !input warning_sensor
     not_from: [unavailable, unknown]
     not_to: [unavailable, unknown]
+    id: changed
+  - trigger: state
+    entity_id: !input warning_sensor
+    not_from: [unavailable, unknown]
+    to: [unavailable, unknown]
+    id: lost
+  - trigger: homeassistant
+    event: start
+    id: start
 
 actions:
+  - alias: Offline, or Home Assistant just started → wait for the level
+    if:
+      - condition: trigger
+        id: [lost, start]
+    then:
+      - wait_template: "{{ has_value(sensor) }}"
+  - variables:
+      level: "{{ (trigger.to_state.state if trigger.id == 'changed' else states(sensor)) | lower }}"
+      icon: "{{ {'red': '🔴', 'orange': '🟠', 'yellow': '🟡'}.get(level, '⚠️') }}"
+      kind: "{{ state_attr(sensor, type_attribute) if type_attribute else '' }}"
+      detail: "{{ state_attr(sensor, text_attribute) if text_attribute else '' }}"
   - choose:
+      - alias: Back with the same level → already told
+        conditions: "{{ trigger.id == 'lost' and level == before }}"
+        sequence: []
       - conditions: "{{ level in wanted }}"
         sequence:
           - action: "{{ notify_action }}"
@@ -69,8 +87,10 @@ actions:
               message: "{{ detail if detail else 'A ' ~ level ~ ' warning is now active.' }}"
               data:
                 tag: "weather-warning-{{ sensor }}"
-                push: { interruption-level: "{{ 'time-sensitive' if level == wanted | last else 'active' }}" }
-      - conditions: "{{ level in clear }}"
+                push:
+                  interruption-level: "{{ 'time-sensitive' if level == wanted | last else 'passive' if trigger.id == 'start' else 'active' }}"
+      - alias: Over, or below the levels you want
+        conditions: "{{ before in wanted or trigger.id == 'start' }}"
         sequence:
           - action: "{{ notify_action }}"
             continue_on_error: true
