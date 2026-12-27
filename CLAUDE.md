@@ -4,7 +4,8 @@ Rules for AI coding agents (Claude Code) working in this repository. They add to
 
 ## About this repo
 - Kind: blueprints (public)
-- Tests: `pip install -r requirements_test.txt && pytest` (Python 3.14)
+- Tests: `pip install -r requirements_test.txt && pytest` (Python 3.14, on all cores, half a minute)
+- Try them in a real, throw-away Home Assistant on this computer: `python tools/try_in_home_assistant.py` (under a minute; `--help` for more)
 - Checks CI runs: `python tools/check_blueprints.py`, scenario tests (`pytest -q`)
 - Version lives in: `CHANGELOG.md` + the release tag
 

@@ -81,7 +81,26 @@ def notify(hass: HomeAssistant) -> list[ServiceCall]:
     return async_mock_service(hass, "notify", "phone")
 
 
-async def settle(hass: HomeAssistant, rounds: int = 30) -> None:
+_waiting = 0  # how many _idle() calls are waiting right now (a test can tap two buttons at once)
+
+
+async def _idle(hass: HomeAssistant) -> None:
+    """Give way until nothing else is ready to run (three quiet rounds in a row)."""
+    global _waiting
+    _waiting += 1
+    try:
+        quiet = 0
+        for _ in range(10_000):
+            await asyncio.sleep(0)
+            quiet = quiet + 1 if len(hass.loop._ready) < _waiting else 0  # the others waiting here don't count
+            if quiet == 3:
+                return
+        raise AssertionError("something keeps running without ever pausing")
+    finally:
+        _waiting -= 1
+
+
+async def settle(hass: HomeAssistant) -> None:
     """Let pending events and their listeners run, without waiting for long delays.
 
     hass.async_block_till_done() would wait for an automation that is sitting in
@@ -92,15 +111,12 @@ async def settle(hass: HomeAssistant, rounds: int = 30) -> None:
     plain future; a waiting automation is a Task).
     """
     for _ in range(2):
-        for _ in range(rounds):
-            await asyncio.sleep(0)
+        await _idle(hass)
         while jobs := [job for job in (*hass._tasks, *hass._background_tasks) if not isinstance(job, asyncio.Task)]:
             await asyncio.wait(jobs)
-            for _ in range(rounds):
-                await asyncio.sleep(0)
+            await _idle(hass)
         await hass.async_add_import_executor_job(bool)  # imports run one at a time: this one comes last
-    for _ in range(rounds):
-        await asyncio.sleep(0)
+    await _idle(hass)
 
 
 @pytest.fixture(autouse=True)
