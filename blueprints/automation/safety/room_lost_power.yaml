@@ -1,0 +1,147 @@
+blueprint:
+  name: Room lost power
+  description: >-
+    A smart plug and a lamp on the same circuit both go offline, while devices
+    in the rest of the house stay online: that room has probably lost its power
+    (a tripped breaker, a pulled plug). For a room with a freezer, a pump, a
+    server or an aquarium.
+
+
+    You get an alert, again every 30 minutes until the power is back, and then a
+    message that says how long it was off.
+
+
+    **Devices elsewhere** rule out a network problem. Pick at least one for each
+    kind of connection the watched devices use (Wi-Fi, Zigbee, Thread…). If they
+    are offline too, the alert waits for them; after an hour you get a normal
+    message instead: probably the network, or a power cut in the whole house.
+
+
+    Home Assistant and your network must keep their power, for example with a
+    small UPS.
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/safety/room_lost_power.yaml
+  input:
+    name:
+      name: Name of the room or circuit
+      default: Storage room
+      selector: { text: {} }
+    devices:
+      name: Devices on that circuit
+      description: >-
+        One entity of each device. Only devices that need mains power, no
+        battery ones. Two or more are best: one plug can drop out by itself.
+      selector: { entity: { multiple: true } }
+    elsewhere:
+      name: Devices elsewhere
+      description: One entity of each. They are on another circuit and nearly always online.
+      selector: { entity: { multiple: true } }
+    wait:
+      name: Offline for
+      default: { minutes: 10 }
+      selector: { duration: {} }
+    repeat_minutes:
+      name: Repeat the alert every
+      default: 30
+      selector: { number: { min: 5, max: 240, unit_of_measurement: min } }
+    critical:
+      name: Critical alert (rings on silent)
+      default: true
+      selector: { boolean: {} }
+    advice:
+      name: What to do
+      description: Added to the alert.
+      default: Check the breaker.
+      selector: { text: {} }
+    notify_action:
+      name: Notification action
+      default: notify.notify
+      selector: { text: {} }
+
+mode: single
+max_exceeded: silent
+
+variables:
+  name: !input name
+  devices: !input devices
+  elsewhere: !input elsewhere
+  wait_input: !input wait
+  wait_s: >-
+    {{ (wait_input.days | default(0)) * 86400 + (wait_input.hours | default(0)) * 3600
+       + (wait_input.minutes | default(0)) * 60 + (wait_input.seconds | default(0)) }}
+  repeat_minutes: !input repeat_minutes
+  critical: !input critical
+  advice: !input advice
+  notify_action: !input notify_action
+  tag: "power-{{ this.entity_id.split('.')[1] }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input devices
+    to: unavailable
+    for: !input wait
+    id: offline
+  # Devices that are already offline when Home Assistant starts never "become" unavailable.
+  - trigger: homeassistant
+    event: start
+    id: start
+
+actions:
+  - if:
+      - condition: trigger
+        id: start
+    then:
+      - delay: !input wait
+      - delay: { seconds: 30 }
+  - alias: All of them offline for that long (entities that no longer exist don't count)
+    condition: template
+    value_template: >-
+      {% set known = expand(devices) %}
+      {{ known | count > 0 and known | rejectattr('state', 'eq', 'unavailable') | list | count == 0
+         and (now() - known | map(attribute='last_changed') | max).total_seconds() >= wait_s | int - 10 }}
+  - variables:
+      off_since: "{{ as_timestamp(expand(devices) | map(attribute='last_changed') | max) }}"
+      since_text: "{{ 'since ' ~ off_since | timestamp_custom('%H:%M') if trigger.id != 'start' else 'since before Home Assistant started' }}"
+      names: "{{ expand(devices) | map(attribute='name') | join(', ') }}"
+  - alias: Wait for the devices elsewhere, or for these to come back
+    wait_template: >-
+      {{ expand(devices) | rejectattr('state', 'eq', 'unavailable') | list | count > 0
+         or expand(elsewhere) | selectattr('state', 'in', ['unavailable', 'unknown']) | list | count == 0 }}
+    timeout: { hours: 1 }
+  - condition: template
+    value_template: "{{ expand(devices) | rejectattr('state', 'eq', 'unavailable') | list | count == 0 }}"
+  - alias: The devices elsewhere are offline too → a normal message, once
+    if:
+      - condition: template
+        value_template: "{{ not wait.completed }}"
+    then:
+      - action: "{{ notify_action }}"
+        data:
+          title: "⚠️ {{ name }}: devices offline"
+          message: "{{ names }} offline {{ since_text }}, and so are devices elsewhere. Probably the network, or a power cut in the whole house."
+          data: { tag: "{{ tag }}" }
+    else:
+      - repeat:
+          sequence:
+            - action: "{{ notify_action }}"
+              continue_on_error: true
+              data:
+                title: "🚨 {{ name }} has no power"
+                message: "{{ names }} offline {{ since_text }}, while the rest of the house is online.{{ ' ' ~ advice if advice }}"
+                data: >-
+                  {{ {'tag': tag, 'push': {'sound': {'name': 'default', 'critical': 1, 'volume': 1.0}}, 'ttl': 0,
+                      'priority': 'high', 'channel': 'alarm_stream'} if critical
+                     else {'tag': tag, 'push': {'interruption-level': 'time-sensitive'}} }}
+            - wait_template: "{{ expand(devices) | rejectattr('state', 'eq', 'unavailable') | list | count > 0 }}"
+              timeout: { minutes: "{{ repeat_minutes | int }}" }
+          until:
+            - condition: template
+              value_template: "{{ wait.completed or repeat.index * repeat_minutes | int >= 1440 }}"
+  - wait_template: "{{ expand(devices) | rejectattr('state', 'eq', 'unavailable') | list | count > 0 }}"
+  - variables:
+      minutes_off: "{{ ((as_timestamp(now()) - off_since) / 60) | round(0) | int }}"
+  - action: "{{ notify_action }}"
+    data:
+      title: "✅ {{ name }}: power is back"
+      message: "Online again after {{ minutes_off ~ ' min' if minutes_off < 90 else (minutes_off / 60) | round(1) ~ ' h' }}."
+      data: { tag: "{{ tag }}" }

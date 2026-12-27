@@ -1,0 +1,284 @@
+blueprint:
+  name: Freezer watch (smart plug)
+  description: >-
+    With a smart plug that measures power, you hear about a freezer or fridge
+    in trouble before the food does:
+
+
+    - **Switched off** (a button, an app, a wrong tap): it is switched back on
+    at once and you are told. If that fails, you get a critical alert that rings
+    on silent, again every 10 minutes, while it keeps trying.
+
+    - **Stopped cooling:** the compressor hasn't run for much longer than usual.
+
+    - **Runs without a break:** often a door that isn't closed.
+
+    - **Plug offline:** a power cut or a lost connection. Nobody is watching the
+    freezer then.
+
+
+    When things are normal again, the alert is replaced by a message that says
+    so. After a Home Assistant restart everything is checked again.
+
+
+    **Set the two times to your own appliance.** Look at the plug's power graph
+    for a day and use about twice the longest rest and twice the longest run you
+    see. A defrost cycle counts as a run.
+
+
+    Also set the plug itself to switch on after a power cut, and hide its switch
+    from voice assistants. This adds to a temperature sensor inside the freezer;
+    it doesn't replace one.
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/safety/freezer_watch.yaml
+  input:
+    plug:
+      name: Smart plug
+      selector: { entity: { domain: switch } }
+    power:
+      name: Power of that plug, in W
+      selector: { entity: { domain: sensor, device_class: power } }
+    name:
+      name: Name in the messages
+      default: Freezer
+      selector: { text: {} }
+    running_above:
+      name: It is running above
+      description: Between what the plug shows at rest (0–5 W) and while cooling (often 50–150 W).
+      default: 15
+      selector: { number: { min: 1, max: 200, unit_of_measurement: W } }
+    max_rest:
+      name: Not running for this long is not normal
+      default: { hours: 1, minutes: 30 }
+      selector: { duration: {} }
+    warn_nonstop:
+      name: Warn when it runs without a break
+      description: Turn this off for an appliance that runs nearly all the time (some inverter compressors).
+      default: true
+      selector: { boolean: {} }
+    max_run:
+      name: Running without a break for this long is not normal
+      default: { hours: 3 }
+      selector: { duration: {} }
+    offline_for:
+      name: Tell me when the plug has been offline for
+      default: { minutes: 15 }
+      selector: { duration: {} }
+    notify_action:
+      name: Notification action
+      default: notify.notify
+      selector: { text: {} }
+
+mode: parallel
+max: 10
+
+variables:
+  plug: !input plug
+  power: !input power
+  name: !input name
+  running_above: !input running_above
+  warn_nonstop: !input warn_nonstop
+  notify_action: !input notify_action
+  max_rest: !input max_rest
+  max_run: !input max_run
+  rest_text: >-
+    {% set m = (max_rest.days | default(0)) * 1440 + (max_rest.hours | default(0)) * 60 + (max_rest.minutes | default(0)) %}
+    {{ (m // 60) ~ ' h ' if m >= 60 }}{{ (m % 60) ~ ' min' if m % 60 or m < 60 }}
+  run_text: >-
+    {% set m = (max_run.days | default(0)) * 1440 + (max_run.hours | default(0)) * 60 + (max_run.minutes | default(0)) %}
+    {{ (m // 60) ~ ' h ' if m >= 60 }}{{ (m % 60) ~ ' min' if m % 60 or m < 60 }}
+  tag: "watch-{{ plug | replace('.', '-') }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input plug
+    to: "off"
+    id: "off"
+  - trigger: state
+    entity_id: !input plug
+    to: unavailable
+    for: !input offline_for
+    id: offline
+  - trigger: numeric_state
+    entity_id: !input power
+    below: !input running_above
+    for: !input max_rest
+    id: stopped
+  - trigger: numeric_state
+    entity_id: !input power
+    above: !input running_above
+    for: !input max_run
+    id: nonstop
+  # What was already wrong when Home Assistant started never "becomes" wrong: check each of the four.
+  # (A plug that is offline then, and comes back later, does start the triggers above.)
+  - trigger: homeassistant
+    event: start
+    id: start_off
+  - trigger: homeassistant
+    event: start
+    id: start_offline
+  - trigger: homeassistant
+    event: start
+    id: start_stopped
+  - trigger: homeassistant
+    event: start
+    id: start_nonstop
+
+actions:
+  - choose:
+      - alias: Off → switch it back on
+        conditions:
+          - condition: trigger
+            id: ["off", start_off]
+        sequence:
+          - condition: state
+            entity_id: !input plug
+            state: "off"
+          - action: switch.turn_on
+            target: { entity_id: !input plug }
+            continue_on_error: true
+          - wait_template: "{{ is_state(plug, 'on') }}"
+            timeout: { seconds: 15 }
+          - if:
+              - condition: template
+                value_template: "{{ wait.completed }}"
+            then:
+              - action: "{{ notify_action }}"
+                data:
+                  title: "🧊 {{ name }} was off"
+                  message: "Its plug was off at {{ now().strftime('%H:%M') }} and has been switched on again."
+                  data: { tag: "{{ tag }}-off" }
+              - stop: On again
+          - alias: Try every 2 minutes (for up to 12 hours), with a critical alert every 10 minutes
+            repeat:
+              sequence:
+                - if:
+                    - condition: template
+                      value_template: "{{ repeat.index % 5 == 1 }}"
+                  then:
+                    - action: "{{ notify_action }}"
+                      continue_on_error: true
+                      data:
+                        title: "🚨 {{ name }} is OFF"
+                        message: "Its plug is {{ 'offline' if is_state(plug, 'unavailable') else 'off' }} and doesn't switch on. Please check it now."
+                        data:
+                          tag: "{{ tag }}-off"
+                          push: { sound: { name: default, critical: 1, volume: 1.0 } }
+                          ttl: 0
+                          priority: high
+                          channel: alarm_stream
+                - action: switch.turn_on
+                  target: { entity_id: !input plug }
+                  continue_on_error: true
+                - wait_template: "{{ is_state(plug, 'on') }}"
+                  timeout: { minutes: 2 }
+              until:
+                - condition: template
+                  value_template: "{{ is_state(plug, 'on') or repeat.index >= 360 }}"
+          - condition: state
+            entity_id: !input plug
+            state: "on"
+          - action: "{{ notify_action }}"
+            data:
+              title: "✅ {{ name }} is on again"
+              message: "On again since {{ now().strftime('%H:%M') }}. Check that it is still cold inside."
+              data: { tag: "{{ tag }}-off" }
+
+      - alias: Plug offline → nobody is watching
+        conditions:
+          - condition: trigger
+            id: [offline, start_offline]
+        sequence:
+          - if:
+              - condition: trigger
+                id: start_offline
+            then:
+              - wait_template: "{{ states(plug) not in ['unavailable', 'unknown'] }}"
+                timeout: !input offline_for
+              - if:
+                  - condition: template
+                    value_template: "{{ wait.completed }}"
+                then:
+                  - action: "{{ notify_action }}"
+                    data: { message: clear_notification, data: { tag: "{{ tag }}-offline" } }
+                  - stop: Online after the restart
+          - action: "{{ notify_action }}"
+            data:
+              title: "🧊 {{ name }}: plug offline"
+              message: A power cut, or the plug lost its connection. It may be off, and nobody is watching it.
+              data: { tag: "{{ tag }}-offline", push: { interruption-level: time-sensitive } }
+          - wait_template: "{{ states(plug) not in ['unavailable', 'unknown'] }}"
+          - action: "{{ notify_action }}"
+            data:
+              title: "✅ {{ name }}: plug online again"
+              message: "{{ 'It is on and being watched again.' if is_state(plug, 'on') else 'It is off; switching it on.' }}"
+              data: { tag: "{{ tag }}-offline" }
+
+      - alias: Not running for too long
+        conditions:
+          - condition: trigger
+            id: [stopped, start_stopped]
+          - condition: template
+            value_template: "{{ is_number(states(power)) }}"
+        sequence:
+          - if:
+              - condition: trigger
+                id: start_stopped
+            then:
+              - wait_template: "{{ states(power) | float(-1) > running_above }}"
+                timeout: !input max_rest
+              - if:
+                  - condition: template
+                    value_template: "{{ wait.completed }}"
+                then:
+                  - action: "{{ notify_action }}"
+                    data: { message: clear_notification, data: { tag: "{{ tag }}-stopped" } }
+                  - stop: Running after the restart
+          - alias: On, and really not running (an offline plug has its own message)
+            condition: template
+            value_template: "{{ is_state(plug, 'on') and 0 <= states(power) | float(-1) < running_above }}"
+          - action: "{{ notify_action }}"
+            data:
+              title: "🧊 {{ name }} is not running"
+              message: "It hasn't cooled for {{ rest_text | trim }}. Check that it is plugged in, switched on and still cold."
+              data: { tag: "{{ tag }}-stopped", push: { interruption-level: time-sensitive } }
+          - wait_template: "{{ states(power) | float(-1) > running_above }}"
+          - action: "{{ notify_action }}"
+            data:
+              title: "✅ {{ name }} is running again"
+              message: "Cooling again since {{ now().strftime('%H:%M') }}."
+              data: { tag: "{{ tag }}-stopped" }
+
+      - alias: Running without a break
+        conditions:
+          - condition: trigger
+            id: [nonstop, start_nonstop]
+          - condition: template
+            value_template: "{{ warn_nonstop and is_number(states(power)) }}"
+        sequence:
+          - if:
+              - condition: trigger
+                id: start_nonstop
+            then:
+              - wait_template: "{{ 0 <= states(power) | float(-1) < running_above }}"
+                timeout: !input max_run
+              - if:
+                  - condition: template
+                    value_template: "{{ wait.completed }}"
+                then:
+                  - action: "{{ notify_action }}"
+                    data: { message: clear_notification, data: { tag: "{{ tag }}-nonstop" } }
+                  - stop: Resting after the restart
+          - condition: template
+            value_template: "{{ states(power) | float(-1) > running_above }}"
+          - action: "{{ notify_action }}"
+            data:
+              title: "🧊 {{ name }} runs without a break"
+              message: "It has been running for {{ run_text | trim }}. Is the door closed properly? After putting in a lot of food this can be normal."
+              data: { tag: "{{ tag }}-nonstop" }
+          - wait_template: "{{ 0 <= states(power) | float(-1) < running_above }}"
+          - action: "{{ notify_action }}"
+            data:
+              title: "✅ {{ name }} rests again"
+              message: "It stopped running at {{ now().strftime('%H:%M') }}, as it should."
+              data: { tag: "{{ tag }}-nonstop" }

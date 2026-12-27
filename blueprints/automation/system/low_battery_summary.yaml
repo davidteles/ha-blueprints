@@ -1,0 +1,123 @@
+blueprint:
+  name: Low batteries, one list a day
+  description: >-
+    Once a day: one message with every device whose battery is low, says it is
+    low, or is offline (often an empty battery). Nothing is sent when all is
+    well, and yesterday's message disappears.
+
+
+    New devices are included by themselves. Phones and tablets with the Home
+    Assistant app are left out; leave out anything else with a label or by its
+    integration.
+
+
+    Devices of an integration that didn't start are listed as offline too.
+    Entities left behind by a device that was removed are not.
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/system/low_battery_summary.yaml
+  input:
+    at:
+      name: Check at
+      default: "09:00:00"
+      selector: { time: {} }
+    threshold:
+      name: Low below
+      default: 20
+      selector: { number: { min: 5, max: 50, unit_of_measurement: "%" } }
+    show_offline:
+      name: Also list offline devices
+      default: true
+      selector: { boolean: {} }
+    ignore_label:
+      name: Ignore everything with this label
+      description: >-
+        Create a label such as "Ignore" (Settings → Areas, labels & zones →
+        Labels) and put it on any entity or whole device you don't want listed.
+      default: ""
+      selector: { label: {} }
+    ignore_integrations:
+      name: Ignore these integrations
+      description: Their short names, separated by commas. "mobile_app" is the Home Assistant app on phones and tablets.
+      default: mobile_app, icloud
+      selector: { text: {} }
+    keep_list:
+      name: Also keep the list in Home Assistant's notifications
+      default: true
+      selector: { boolean: {} }
+    url:
+      name: Open when tapped (optional)
+      description: A dashboard page, e.g. /lovelace/batteries.
+      default: ""
+      selector: { text: {} }
+    notify_action:
+      name: Notification action
+      default: notify.notify
+      selector: { text: {} }
+
+mode: single
+
+variables:
+  threshold: !input threshold
+  show_offline: !input show_offline
+  ignore_label: !input ignore_label
+  ignore_integrations: !input ignore_integrations
+  keep_list: !input keep_list
+  url: !input url
+  notify_action: !input notify_action
+  tag: "{{ this.entity_id | replace('.', '-') }}"
+
+triggers:
+  - trigger: time
+    at: !input at
+
+actions:
+  - variables:
+      # One row per device: [order, text]. Built from the states, so devices of an integration that failed to start count too.
+      rows: >-
+        {% set skip = ignore_integrations.split(',') | map('trim') | list %}
+        {% set hidden = label_entities(ignore_label) if ignore_label else [] %}
+        {% set hidden_devices = label_devices(ignore_label) if ignore_label else [] %}
+        {% set ns = namespace(rows={}) %}
+        {% for s in states.sensor | list + states.binary_sensor | list if s.attributes.device_class | default('') == 'battery' %}
+          {% set entry = config_entry_id(s.entity_id) %}
+          {% set device = device_id(s.entity_id) %}
+          {% set gone = s.attributes.restored | default(false) and entry and config_entry_attr(entry, 'state') == 'loaded' %}
+          {% if s.entity_id not in hidden and device not in hidden_devices and not gone
+                and not (entry and config_entry_attr(entry, 'domain') in skip) %}
+            {% set name = (device_attr(device, 'name_by_user') or device_attr(device, 'name')) if device else s.name %}
+            {% set percent = s.state | float(none) if s.domain == 'sensor' else none %}
+            {% set row = [percent, name ~ ' ' ~ percent | round(0) | int ~ '%'] if percent is not none and percent < threshold
+                         else [0, name ~ ': says it is low'] if s.domain == 'binary_sensor' and s.state == 'on'
+                         else [1000, name ~ ': offline'] if s.state == 'unavailable' and show_offline else none %}
+            {% set key = device or s.entity_id %}
+            {% if row and (key not in ns.rows or row[0] < ns.rows[key][0]) %}
+              {% set ns.rows = dict(ns.rows, **{key: row}) %}
+            {% endif %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.rows.values() | sort | map(attribute=1) | list }}
+  - if:
+      - condition: template
+        value_template: "{{ rows | count == 0 }}"
+    then:
+      - action: persistent_notification.dismiss
+        data: { notification_id: "{{ tag }}" }
+      - action: "{{ notify_action }}"
+        continue_on_error: true
+        data: { message: clear_notification, data: { tag: "{{ tag }}" } }
+      - stop: All batteries are fine
+  - if:
+      - condition: template
+        value_template: "{{ keep_list }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: "{{ tag }}"
+          title: 🔋 Batteries to check
+          message: "{% for row in rows %}- {{ row }}\n{% endfor %}"
+  - action: "{{ notify_action }}"
+    data:
+      title: 🔋 Batteries to check
+      message: "{{ rows[:3] | join(', ') }}{{ ' and ' ~ (rows | count - 3) ~ ' more' if rows | count > 3 }}."
+      data: >-
+        {{ dict({'tag': tag}, **({'url': url, 'clickAction': url} if url else {})) }}
