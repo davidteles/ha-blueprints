@@ -5,15 +5,21 @@ blueprint:
     themselves until you press "Reload". Every 30 minutes this checks the
     integrations you list: if more than half of an integration's entities have
     been unavailable for at least 30 minutes, it reloads it and tells you (5
-    minutes later) whether that helped.
+    minutes later) whether that helped. An integration that failed to start
+    counts too.
 
 
     During a long outage it tries again every few hours without telling you
     each time, and tells you when the integration is back.
 
 
+    If Home Assistant is asking you to sign in again, a reload can't help: it
+    isn't tried, and you get a message instead.
+
+
     Find an integration's name in the address bar of its page, e.g.
-    /config/integrations/integration/**tado** → `tado`.
+    /config/integrations/integration/**tado** → `tado`. To watch only one of
+    several accounts, use the name that the account has on that page.
 
     **Not for accounts that log in with two-factor codes** (iCloud and
     similar). Each reload is a fresh login, and the service may send a new
@@ -54,13 +60,23 @@ variables:
     {{ (retry_input.days | default(0)) * 86400 + (retry_input.hours | default(0)) * 3600
        + (retry_input.minutes | default(0)) * 60 + (retry_input.seconds | default(0)) }}
   last_reload: "{{ as_timestamp(this.attributes.last_triggered, 0) }}"
+  watched: "{{ integrations_input.split(',') | map('trim') | reject('eq', '') | list }}"
   # What the half-hourly check finds. "again": still the outage that the last reload didn't end.
+  # It looks at the states and not at integration_entities(), which doesn't list the entities of an
+  # integration that failed to start. Leftovers of one that works (restored) don't count.
   down: >-
-    {%- set ns = namespace(new=[], again=[]) -%}
+    {%- set ns = namespace(ents=[], new=[], again=[]) -%}
     {%- if trigger.id == 'check' -%}
-    {%- for i in integrations_input.split(',') | map('trim') | reject('eq', '') -%}
-      {%- set ents = expand(integration_entities(i)) -%}
-      {%- set gone = ents | selectattr('state', 'eq', 'unavailable') | map(attribute='last_changed')
+    {%- for s in states -%}
+      {%- set entry = config_entry_id(s.entity_id) -%}
+      {%- for i in watched if entry and i in [config_entry_attr(entry, 'domain'), config_entry_attr(entry, 'title')]
+            and not (s.attributes.restored | default(false) and config_entry_attr(entry, 'state') == 'loaded') -%}
+        {%- set ns.ents = ns.ents + [(i, s.state, s.last_changed)] -%}
+      {%- endfor -%}
+    {%- endfor -%}
+    {%- for i in watched -%}
+      {%- set ents = ns.ents | selectattr(0, 'eq', i) | list -%}
+      {%- set gone = ents | selectattr(1, 'eq', 'unavailable') | map(attribute=2)
             | select('lt', now() - timedelta(minutes=30)) | sort | list -%}
       {%- if gone | count > 0 and (gone | count) / (ents | count) * 100 > share | float -%}
         {%- if as_timestamp(gone[(gone | count) // 2]) > last_reload | float + 300 -%}
@@ -107,9 +123,26 @@ actions:
   - variables:
       integration: "{{ trigger.event.data.integration }}"
       first: "{{ trigger.event.data.first }}"
-      ents: "{{ expand(integration_entities(integration)) | map(attribute='entity_id') | list }}"
+      ents: >-
+        {%- set ns = namespace(ents=[]) -%}
+        {%- for s in states -%}
+          {%- set entry = config_entry_id(s.entity_id) -%}
+          {%- if entry and integration in [config_entry_attr(entry, 'domain'), config_entry_attr(entry, 'title')]
+                and not (s.attributes.restored | default(false) and config_entry_attr(entry, 'state') == 'loaded') -%}
+            {%- set ns.ents = ns.ents + [s.entity_id] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.ents }}
       gone: "{{ ents | select('is_state', 'unavailable') | list | count }}"
-  - if: "{{ first }}"
+      entries: "{{ ents | select('is_state', 'unavailable') | map('config_entry_id') | unique | list }}"
+      # Home Assistant is asking for a new sign-in: a reload would only repeat the login that failed.
+      to_reload: >-
+        {%- set ns = namespace(e=[]) -%}
+        {%- for e in entries if issue('homeassistant', 'config_entry_reauth_' ~ config_entry_attr(e, 'domain') ~ '_' ~ e) is none -%}
+          {%- set ns.e = ns.e + [e] -%}
+        {%- endfor -%}
+        {{ ns.e }}
+  - if: "{{ first and to_reload | count > 0 }}"
     then:
       - action: "{{ notify_action }}"
         data:
@@ -118,7 +151,7 @@ actions:
           data: { tag: "watchdog-{{ integration }}" }
   # By entry: only the account or hub that is down, and Home Assistant 2027.4 drops reloading by entity.
   - repeat:
-      for_each: "{{ ents | select('is_state', 'unavailable') | map('config_entry_id') | reject('none') | unique | list }}"
+      for_each: "{{ to_reload }}"
       sequence:
         - action: homeassistant.reload_config_entry
           data: { entry_id: "{{ repeat.item }}" }
@@ -126,26 +159,34 @@ actions:
   - alias: Another try in the same outage is silent (the first run still waits for it to come back)
     condition: template
     value_template: "{{ first }}"
-  - delay: { minutes: 5 }
+  - if: "{{ to_reload | count > 0 }}"
+    then:
+      - delay: { minutes: 5 }
   - if:
       - condition: template
-        value_template: >-
-          {% set e = expand(integration_entities(integration)) %}
-          {{ e | count == 0 or (e | selectattr('state', 'eq', 'unavailable') | list | count) / (e | count) * 100 > share | float }}
+        value_template: "{{ (ents | select('is_state', 'unavailable') | list | count) / (ents | count) * 100 > share | float }}"
     then:
+      - variables:
+          gone: "{{ ents | select('is_state', 'unavailable') | list | count }}"
+          sign_in: >-
+            {%- set ns = namespace(yes=false) -%}
+            {%- for e in entries if issue('homeassistant', 'config_entry_reauth_' ~ config_entry_attr(e, 'domain') ~ '_' ~ e) is not none -%}
+              {%- set ns.yes = true -%}
+            {%- endfor -%}
+            {{ ns.yes }}
       - action: "{{ notify_action }}"
         data:
-          title: "⚠️ {{ integration }} is still down"
+          title: "{{ '🔑 ' ~ integration ~ ' needs you to sign in again' if sign_in else '⚠️ ' ~ integration ~ ' is still down' }}"
           message: >-
-            {% set e = expand(integration_entities(integration)) %}{{ e | selectattr('state', 'eq', 'unavailable') | list | count }} of {{ e | count }} {{ 'entity' if e | count == 1 else 'entities' }} still unavailable — check the integration or the cloud service. You get a message when it is back.
+            {{ gone }} of {{ ents | count }} {{ 'entity' if ents | count == 1 else 'entities' }} {{ 'is' if gone | int == 1 else 'are' }} unavailable.
+            {{ 'Go to Settings → Devices & services to sign in.' if sign_in else 'Check the integration or the cloud service.' }}
+            You get a message when it is back.
           data: { tag: "watchdog-{{ integration }}" }
-      - wait_template: >-
-          {% set e = expand(integration_entities(integration)) %}
-          {{ e | count > 0 and (e | selectattr('state', 'eq', 'unavailable') | list | count) / (e | count) * 100 <= share | float }}
+      - wait_template: "{{ (ents | select('is_state', 'unavailable') | list | count) / (ents | count) * 100 <= share | float }}"
         timeout: { days: 7 }
         continue_on_timeout: false
   - variables:
-      gone: "{{ expand(integration_entities(integration)) | selectattr('state', 'eq', 'unavailable') | list | count }}"
+      gone: "{{ ents | select('is_state', 'unavailable') | list | count }}"
   - action: "{{ notify_action }}"
     data:
       title: "✅ {{ integration }} is back"
