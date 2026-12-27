@@ -33,6 +33,12 @@ def expected_lingering_timers() -> bool:
 
 
 @pytest.fixture
+def hass_config_dir(hass_tmp_config_dir: str) -> str:
+    """Each test gets its own config folder, so tests can run side by side (pytest -n 4)."""
+    return hass_tmp_config_dir
+
+
+@pytest.fixture
 async def load_blueprint(hass: HomeAssistant):
     async def _load(path: str, inputs: dict, domain: str = "automation") -> None:
         target = Path(hass.config.path("blueprints", domain, "test", Path(path).name))
