@@ -1,0 +1,100 @@
+blueprint:
+  name: Light off if forgotten
+  description: >-
+    Switches a light off when it has been on for too long: the storage room, the
+    stairs, the garden. Each light has its own time, counted from when it went
+    on.
+
+
+    Optional: also at a fixed time every night, and half an hour after sunrise
+    (for outdoor lights). Those two leave a light alone that went on in the last
+    10 minutes: someone is probably using it.
+
+
+    A *Keep on* toggle pauses everything (a party, a guest). When you turn it
+    off, and after a Home Assistant restart, the time starts again.
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/lights/light_off_if_forgotten.yaml
+  input:
+    lights:
+      name: Lights (or switches)
+      selector: { entity: { domain: [light, switch], multiple: true } }
+    max_on:
+      name: Longest time on
+      default: { hours: 3 }
+      selector: { duration: {} }
+    night_off:
+      name: Also at a fixed time every night
+      default: false
+      selector: { boolean: {} }
+    night_time:
+      name: The fixed time
+      description: Only used with the setting above.
+      default: "01:00:00"
+      selector: { time: {} }
+    sunrise_off:
+      name: Also 30 minutes after sunrise
+      default: false
+      selector: { boolean: {} }
+    keep_on:
+      name: Keep-on toggle (optional)
+      description: While this helper is on, nothing is switched off.
+      default: []
+      selector: { entity: { domain: [input_boolean, switch, binary_sensor] } }
+
+mode: parallel
+max: 50
+
+variables:
+  lights: !input lights
+  max_on: !input max_on
+  night_off: !input night_off
+  sunrise_off: !input sunrise_off
+  keep_on: !input keep_on
+  max_s: >-
+    {{ (max_on.days | default(0)) * 86400 + (max_on.hours | default(0)) * 3600
+       + (max_on.minutes | default(0)) * 60 + (max_on.seconds | default(0)) }}
+
+triggers:
+  - trigger: state
+    entity_id: !input lights
+    to: "on"
+    for: !input max_on
+    id: too_long
+  - trigger: time
+    at: !input night_time
+    id: night
+  - trigger: sun
+    event: sunrise
+    offset: "00:30:00"
+    id: sunrise
+  - trigger: state
+    entity_id: !input keep_on
+    to: "off"
+    id: again
+  # A light that was already on when Home Assistant started gets the full time once more.
+  - trigger: homeassistant
+    event: start
+    id: again
+
+conditions:
+  - condition: template
+    value_template: "{{ (trigger.id != 'night' or night_off) and (trigger.id != 'sunrise' or sunrise_off) }}"
+
+actions:
+  - if:
+      - condition: trigger
+        id: again
+    then:
+      - delay: !input max_on
+  - variables:
+      min_on: "{{ 600 if trigger.id in ['night', 'sunrise'] else [max_s | int - 5, 0] | max }}"
+      forgotten: >-
+        {% set ns = namespace(e=[]) %}
+        {% for l in ([trigger.entity_id] if trigger.id == 'too_long' else lights)
+           if is_state(l, 'on') and (now() - states[l].last_changed).total_seconds() >= min_on | int %}
+        {% set ns.e = ns.e + [l] %}{% endfor %}{{ ns.e }}
+  - condition: template
+    value_template: "{{ forgotten | count > 0 and not (keep_on | length > 0 and is_state(keep_on, 'on')) }}"
+  - action: homeassistant.turn_off
+    target: { entity_id: "{{ forgotten }}" }

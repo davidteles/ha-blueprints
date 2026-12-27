@@ -1,0 +1,213 @@
+blueprint:
+  name: Presence light where your hand wins
+  description: >-
+    The light goes on when someone comes in and it is dark (or when it gets dark
+    while someone is there), and off when the room has been empty for a while. And
+    it doesn't fight you:
+
+
+    - **You switch it off:** it stays off, however often the sensor sees you,
+    until the room has been empty for a while (or at once if you switched it off
+    on your way out).
+
+    - **You switch it on or dim it:** it stays the way you want it. It only goes
+    off after a longer time in an empty room.
+
+
+    Everything except this automation counts as "you": a wall switch, a remote,
+    an app, voice, a scene, another automation. Small brightness steps (up to
+    10 %, like those of Adaptive Lighting) don't.
+
+
+    A presence sensor that is offline never counts as an empty room. You need one
+    **Text** helper per room, in which the automation remembers who switched the
+    light.
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/lights/presence_light_hand_wins.yaml
+  input:
+    presence:
+      name: Presence or motion sensor(s) of the room
+      selector: { entity: { domain: binary_sensor, multiple: true } }
+    lights:
+      name: Light(s)
+      selector: { entity: { domain: light, multiple: true } }
+    memory:
+      name: Text helper
+      selector: { entity: { domain: input_text } }
+    dark:
+      name: When is it dark?
+      icon: mdi:weather-night
+      input:
+        lux:
+          name: Light sensor (optional)
+          description: Without one, it is dark when the sun is down.
+          default: []
+          selector: { entity: { domain: sensor, device_class: illuminance } }
+        lux_below:
+          name: Dark below
+          default: 30
+          selector: { number: { min: 1, max: 1000, unit_of_measurement: lx, mode: box } }
+    level:
+      name: Brightness
+      icon: mdi:brightness-6
+      input:
+        brightness:
+          name: Brightness
+          default: 70
+          selector: { number: { min: 1, max: 100, unit_of_measurement: "%" } }
+        night_brightness:
+          name: Brightness at night
+          default: 15
+          selector: { number: { min: 1, max: 100, unit_of_measurement: "%" } }
+        night_from:
+          name: Night starts
+          default: "23:30:00"
+          selector: { time: {} }
+        night_to:
+          name: Night ends
+          default: "07:00:00"
+          selector: { time: {} }
+    off_after:
+      name: Off after the room has been empty for
+      default: 2
+      selector: { number: { min: 1, max: 60, unit_of_measurement: min } }
+    by_hand_off_after:
+      name: Switched on or dimmed by you — off after the room has been empty for
+      description: 0 = never.
+      default: 30
+      selector: { number: { min: 0, max: 480, unit_of_measurement: min } }
+    reset_after:
+      name: Switched off by you — automatic again after the room has been empty for
+      default: 10
+      selector: { number: { min: 1, max: 480, unit_of_measurement: min } }
+
+mode: queued
+max: 20
+
+trigger_variables:
+  presence: !input presence
+  lights: !input lights
+  memory: !input memory
+  off_after: !input off_after
+  by_hand_off_after: !input by_hand_off_after
+  reset_after: !input reset_after
+  lux: !input lux
+  lux_below: !input lux_below
+
+variables:
+  presence: !input presence
+  lights: !input lights
+  memory: !input memory
+  lux: !input lux
+  lux_below: !input lux_below
+  brightness: !input brightness
+  night_brightness: !input night_brightness
+  night_from: !input night_from
+  night_to: !input night_to
+  # The helper holds "mode|run|time": who switched last (automatic, presence, on by hand, off by hand), in which run, and when.
+  saved: "{{ states(memory).split('|') }}"
+  mode_now: "{{ saved[0] if saved | count == 3 else 'automatic' }}"
+  any_on: "{{ lights | select('is_state', 'on') | list | count > 0 }}"
+  empty: "{{ presence | reject('is_state', 'off') | list | count == 0 }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input presence
+    from: "off"
+    to: "on"
+    id: came_in
+  - alias: It got dark while someone is there (two minutes, so not for a cloud)
+    trigger: template
+    value_template: >-
+      {{ presence | select('is_state', 'on') | list | count > 0
+         and (states(lux) | float(0) < lux_below if lux | length > 0 and has_value(lux) else is_state('sun.sun', 'below_horizon')) }}
+    for: { minutes: 2 }
+    id: came_in
+  # Checked every minute. After a restart the time starts again.
+  - trigger: template
+    value_template: >-
+      {% set saved = states(memory).split('|') %}
+      {% set mode, time = saved[0], saved[2] | float(0) if saved | count == 3 else 0 %}
+      {% set empty = presence | reject('is_state', 'off') | list | count == 0 %}
+      {% set since = expand(presence) | map(attribute='last_changed') | map('as_timestamp') | max if empty else now().timestamp() %}
+      {% set minutes = (now().timestamp() - since) / 60 %}
+      {# By hand: from when you left or from when you last touched the light, whichever is later. #}
+      {% set touched = [since, time] + expand(lights) | map(attribute='last_changed') | map('as_timestamp') | list %}
+      {% set untouched = (now().timestamp() - touched | max) / 60 %}
+      {% set on_the_way_out = mode == 'off by hand' and 0 <= since - time <= 60 %}
+      {{ empty and ((mode == 'presence' and minutes >= off_after)
+         or (mode == 'off by hand' and minutes >= (off_after if on_the_way_out else reset_after))
+         or (mode not in ['presence', 'off by hand'] and by_hand_off_after > 0 and untouched >= by_hand_off_after
+             and lights | select('is_state', 'on') | list | count > 0)) }}
+    id: left
+  - trigger: state
+    entity_id: !input lights
+    from: ["on", "off"]
+    to: ["on", "off"]
+    id: light
+  - trigger: state
+    entity_id: !input lights
+    attribute: brightness
+    id: dimmed
+
+actions:
+  - choose:
+      - alias: Someone came in, it is dark and the lights are off → on
+        conditions:
+          - condition: trigger
+            id: came_in
+          - condition: template
+            value_template: >-
+              {{ mode_now not in ['off by hand'] and not any_on
+                 and (states(lux) | float(0) < lux_below if lux | length > 0 and has_value(lux) else is_state('sun.sun', 'below_horizon')) }}
+        sequence:
+          - action: input_text.set_value
+            target: { entity_id: !input memory }
+            data: { value: "presence|{{ context.id }}|{{ now().timestamp() | int }}" }
+          - action: light.turn_on
+            target: { entity_id: !input lights }
+            data:
+              brightness_pct: >-
+                {% set t = now().strftime('%H:%M:%S') %}
+                {% set night = night_from <= t or t < night_to if night_from > night_to else night_from <= t < night_to %}
+                {{ night_brightness if night else brightness }}
+      - alias: The room has been empty for long enough → off, and automatic again
+        conditions:
+          - condition: trigger
+            id: left
+          - condition: template
+            value_template: "{{ empty }}"
+        sequence:
+          - action: input_text.set_value
+            target: { entity_id: !input memory }
+            data: { value: "automatic|{{ context.id }}|{{ now().timestamp() | int }}" }
+          - condition: template
+            value_template: "{{ any_on }}"
+          - action: light.turn_off
+            target: { entity_id: !input lights }
+      - alias: Switched or dimmed by someone or something else → remember it
+        conditions:
+          - condition: trigger
+            id: [light, dimmed]
+          - alias: Not by this automation (same run, or what it asked for in the last 20 seconds), and more than a small step
+            condition: template
+            value_template: >-
+              {% set old, new = trigger.from_state, trigger.to_state %}
+              {% if old is none or new is none or old.state not in ['on', 'off'] or new.state not in ['on', 'off'] %}{{ false }}
+              {% else %}
+                {% set asked = {'presence': 'on', 'automatic': 'off'}.get(mode_now, '') %}
+                {% set own = saved | count == 3 and (new.context.id == saved[1]
+                   or (new.state == asked and now().timestamp() - saved[2] | float(0) <= 20)) %}
+                {% set step = ((new.attributes.brightness or 0) - (old.attributes.brightness or 0)) | abs %}
+                {{ not own and (trigger.id == 'light' or (old.state == 'on' and new.state == 'on' and step > 26)) }}
+              {% endif %}
+        sequence:
+          - variables:
+              new_mode: >-
+                {{ 'on by hand' if trigger.to_state.state == 'on' else 'automatic' if empty else 'off by hand' }}
+          - alias: One of several lights went off → the others decide
+            condition: template
+            value_template: "{{ trigger.to_state.state == 'on' or not any_on }}"
+          - action: input_text.set_value
+            target: { entity_id: !input memory }
+            data: { value: "{{ new_mode }}|{{ context.id }}|{{ now().timestamp() | int }}" }

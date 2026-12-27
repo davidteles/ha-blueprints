@@ -25,6 +25,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 REPO = Path(__file__).resolve().parent.parent
+START = "2026-06-01 15:01:00+00:00"
 
 
 @pytest.fixture
@@ -88,6 +89,16 @@ async def settle(hass: HomeAssistant, rounds: int = 30) -> None:
     """
     for _ in range(rounds):
         await asyncio.sleep(0)
+
+
+@pytest.fixture(autouse=True)
+def _same_start_time(freezer) -> None:
+    """Every test starts at 08:01 in the test's time zone (US/Pacific), whatever the real time is.
+
+    With the real time, a run that happened to cross a full ten minutes or midnight saw an extra
+    trigger, and a test failed now and then.
+    """
+    freezer.move_to(START)
 
 
 @pytest.fixture

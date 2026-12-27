@@ -1,0 +1,188 @@
+blueprint:
+  name: Away simulation (the evening lights of a lived-in home)
+  description: >-
+    While nobody is home, lights go on and off in the evening as if you were
+    there, a little different every day:
+
+
+    - **Main room:** on from dusk until bedtime.
+
+    - **Other rooms:** each on for 25 to 80 minutes some time in the evening, and
+    often once more for a few minutes.
+
+    - **Bedroom:** on for 15 to 35 minutes after the main room went dark.
+
+
+    It never switches a light off that was already on before its turn, and never
+    switches one on again that you switched off. The moment someone is home it
+    stops touching anything. No helpers needed: the plan for the evening comes
+    from the date, so a Home Assistant restart doesn't change it.
+
+
+    Don't add a light that something else switches off in an empty room, or that
+    must stay on (for a pet, for example).
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/presence/away_simulation.yaml
+  input:
+    main_lights:
+      name: Main room
+      selector: { entity: { domain: [light, switch], multiple: true } }
+    other_lights:
+      name: Other rooms (optional)
+      default: []
+      selector: { entity: { domain: [light, switch], multiple: true } }
+    bedtime_lights:
+      name: Bedroom (optional)
+      default: []
+      selector: { entity: { domain: [light, switch], multiple: true } }
+    brightness:
+      name: Brightness (lights that can dim)
+      default: 70
+      selector: { number: { min: 5, max: 100, unit_of_measurement: "%" } }
+    times:
+      name: Times
+      icon: mdi:clock-outline
+      input:
+        after_sunset:
+          name: Start this long after sunset
+          description: Negative = before sunset.
+          default: 0
+          selector: { number: { min: -90, max: 120, unit_of_measurement: min } }
+        not_before:
+          name: But not before
+          default: "17:30:00"
+          selector: { time: {} }
+        bedtime:
+          name: Main room off from
+          default: "22:45:00"
+          selector: { time: {} }
+        spread:
+          name: Vary the start and the end by up to
+          default: 35
+          selector: { number: { min: 1, max: 90, unit_of_measurement: min } }
+    when:
+      name: Only when
+      icon: mdi:home-off-outline
+      input:
+        home_zone:
+          name: Home zone
+          default: zone.home
+          selector: { entity: { domain: zone } }
+        empty_for:
+          name: Nobody home for at least
+          description: This time starts again after a Home Assistant restart.
+          default: { hours: 2 }
+          selector: { duration: {} }
+        only_while:
+          name: Only while this is on or armed (optional)
+          description: An "Away simulation" toggle, or your alarm panel (away or vacation).
+          default: []
+          selector: { entity: { domain: [input_boolean, switch, alarm_control_panel] } }
+        guest_switch:
+          name: Guest at home toggle (optional)
+          default: []
+          selector: { entity: { domain: [input_boolean, switch, binary_sensor] } }
+
+mode: single
+max_exceeded: silent
+
+variables:
+  main_lights: !input main_lights
+  other_lights: !input other_lights
+  bedtime_lights: !input bedtime_lights
+  brightness: !input brightness
+  after_sunset: !input after_sunset
+  not_before: !input not_before
+  bedtime: !input bedtime
+  spread: !input spread
+  home_zone: !input home_zone
+  empty_for: !input empty_for
+  only_while: !input only_while
+  guest_switch: !input guest_switch
+  # The evening's date and the minutes since its midnight, by the clock (until 06:00 it is still yesterday's evening).
+  evening: "{{ (now() - timedelta(hours=6)).strftime('%Y-%m-%d') }}"
+  minute: "{{ now().hour * 60 + now().minute + (1440 if now().hour < 6 else 0) }}"
+  midnight: "{{ as_timestamp(now().replace(second=0, microsecond=0)) - minute * 60 }}"
+  may_switch_on: >-
+    {% set empty_s = (empty_for.days | default(0)) * 86400 + (empty_for.hours | default(0)) * 3600
+       + (empty_for.minutes | default(0)) * 60 + (empty_for.seconds | default(0)) %}
+    {{ is_state(home_zone, '0') and (now() - states[home_zone].last_changed).total_seconds() >= empty_s
+       and (only_while | length == 0 or states(only_while) in ['on', 'armed_away', 'armed_vacation']) }}
+  # Tonight's plan: [light, from, to] in minutes. The "random" numbers come from the date, so they are the same all evening.
+  plan: >-
+    {% macro rnd(key, n) %}{{ ((evening ~ this.entity_id ~ key) | md5)[:8] | int(base=16) % n }}{% endmacro %}
+    {% macro minutes(hms) %}{{ hms.split(':')[0] | int * 60 + hms.split(':')[1] | int }}{% endmacro %}
+    {% set sunset = as_local(as_datetime(state_attr('sun.sun', 'next_setting') or today_at('19:00'))) %}
+    {% set start = [sunset.hour * 60 + sunset.minute + after_sunset | int, minutes(not_before) | int] | max + rnd('start', spread | int) | int %}
+    {% set bed = minutes(bedtime) | int %}
+    {% set end = bed + (1440 if bed < 720 else 0) + rnd('end', spread | int) | int %}
+    {% set ns = namespace(plan=[]) %}
+    {% if is_state(home_zone, '0') and end - start >= 30 %}
+      {% for l in main_lights %}
+        {% set ns.plan = ns.plan + [[l, start + rnd('m' ~ loop.index, 6) | int, end - rnd('n' ~ loop.index, 6) | int]] %}
+      {% endfor %}
+      {% for l in other_lights %}
+        {% set long = [25 + rnd('a' ~ loop.index, 56) | int, end - start] | min %}
+        {% set from = start + rnd('b' ~ loop.index, end - start - long + 1) | int %}
+        {% set again = start + rnd('c' ~ loop.index, end - start - 12) | int %}
+        {% set ns.plan = ns.plan + [[l, from, from + long]] %}
+        {% if again + 20 < from or again > from + long + 10 %}
+          {% set ns.plan = ns.plan + [[l, again, again + 5 + rnd('d' ~ loop.index, 8) | int]] %}
+        {% endif %}
+      {% endfor %}
+      {% for l in bedtime_lights %}
+        {% set from = end + 1 + rnd('e' ~ loop.index, 4) | int %}
+        {% set ns.plan = ns.plan + [[l, from, from + 15 + rnd('f' ~ loop.index, 21) | int]] %}
+      {% endfor %}
+    {% endif %}
+    {{ ns.plan }}
+  # On: its turn, off, and not switched by anyone since its turn began.
+  switch_on: >-
+    {% set ns = namespace(e=[]) %}
+    {% for l, from, to in plan if may_switch_on and from <= minute < to and is_state(l, 'off')
+       and as_timestamp(states[l].last_changed) < midnight + from * 60 %}{% set ns.e = ns.e + [l] %}{% endfor %}
+    {{ ns.e | unique | list }}
+  # Off: its turn is over, and it went on after its turn began. (Also when the simulation was stopped meanwhile. The
+  # 15 minutes are for a Home Assistant restart over the end of its turn.)
+  switch_off: >-
+    {% set ns = namespace(e=[], busy=[]) %}
+    {% for l, from, to in plan if from <= minute < to %}{% set ns.busy = ns.busy + [l] %}{% endfor %}
+    {% for l, from, to in plan if to <= minute < to + 15 and is_state(l, 'on') and l not in ns.busy
+       and midnight + from * 60 <= as_timestamp(states[l].last_changed) %}{% set ns.e = ns.e + [l] %}{% endfor %}
+    {{ ns.e | unique | list }}
+
+triggers:
+  - trigger: time_pattern
+    minutes: "*"
+
+conditions:
+  - alias: Nobody home, and no guest
+    condition: template
+    value_template: >-
+      {{ is_state(home_zone, '0') and not (guest_switch | length > 0 and is_state(guest_switch, 'on')) }}
+  - alias: Something to switch (so the logbook shows only that)
+    condition: template
+    value_template: "{{ switch_on | count + switch_off | count > 0 }}"
+
+actions:
+  - repeat:
+      for_each: "{{ switch_on }}"
+      sequence:
+        - if:
+            - condition: template
+              value_template: "{{ repeat.item.startswith('light.') }}"
+          then:
+            - action: light.turn_on
+              target: { entity_id: "{{ repeat.item }}" }
+              data: { brightness_pct: "{{ brightness | int }}" }
+              continue_on_error: true
+          else:
+            - action: homeassistant.turn_on
+              target: { entity_id: "{{ repeat.item }}" }
+              continue_on_error: true
+  - repeat:
+      for_each: "{{ switch_off }}"
+      sequence:
+        - action: homeassistant.turn_off
+          target: { entity_id: "{{ repeat.item }}" }
+          continue_on_error: true

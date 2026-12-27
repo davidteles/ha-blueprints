@@ -1,0 +1,132 @@
+blueprint:
+  name: Dehumidifier in the cheap hours, with a humidity limit
+  description: >-
+    Dries the room when electricity is cheap, and only runs in expensive hours
+    when it gets too humid:
+
+
+    - **Cheap hours:** on above the *cheap hours* limit, off once it is 5 % below
+    it.
+
+    - **Expensive hours:** on only above the *any price* limit (mold), off again
+    5 % below that.
+
+
+    With a dynamic tariff or a time-of-use plan, give it any helper that is on
+    while power is cheap. Without one, it works as a plain humidity control.
+
+
+    It decides again after a restart and when a sensor or the dehumidifier comes
+    back online. If you switch the dehumidifier yourself, that stays until then,
+    until a limit is crossed or until the price changes. While the price is
+    unknown, the *any price* limit still protects the room. With the humidity
+    unknown for 30 minutes, it stops.
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/comfort/dehumidifier_cheap_hours.yaml
+  input:
+    dehumidifier:
+      name: Dehumidifier (or its smart plug)
+      selector: { entity: { domain: [humidifier, switch] } }
+    humidity:
+      name: Humidity in the room
+      selector: { entity: { domain: sensor, device_class: humidity } }
+    cheap:
+      name: On while electricity is cheap (optional)
+      description: A binary sensor, a Schedule helper or a toggle. Empty = every hour counts as cheap.
+      default: []
+      selector: { entity: { domain: [binary_sensor, schedule, input_boolean] } }
+    cheap_limit:
+      name: Cheap hours — dry above
+      default: 55
+      selector: { number: { min: 35, max: 90, unit_of_measurement: "%" } }
+    any_limit:
+      name: Any price — dry above
+      description: Mold needs about 70 % on cold walls; 60–65 % in the room is a safe limit.
+      default: 65
+      selector: { number: { min: 40, max: 95, unit_of_measurement: "%" } }
+    not_while:
+      name: Not while one of these is on or open (optional)
+      description: A window, a fan that blows dry air in, a "quiet" toggle…
+      default: []
+      selector: { entity: { domain: [binary_sensor, input_boolean, switch, fan], multiple: true } }
+
+mode: queued
+max: 10
+
+trigger_variables:
+  humidity: !input humidity
+  cheap: !input cheap
+  cheap_limit: !input cheap_limit
+  any_limit: !input any_limit
+  not_while: !input not_while
+
+variables:
+  dehumidifier: !input dehumidifier
+  humidity: !input humidity
+  cheap: !input cheap
+  cheap_limit: !input cheap_limit
+  any_limit: !input any_limit
+  not_while: !input not_while
+  blocked: "{{ not_while | select('is_state', 'on') | list | count > 0 }}"
+  limit: "{{ cheap_limit if not cheap or is_state(cheap, 'on') else any_limit }}"
+  dry: "{{ any_limit if cheap and is_state(cheap, 'off') else cheap_limit - 5 }}"
+  value: "{{ states(humidity) | float(none) }}"
+
+triggers:
+  # Each template fires once, when it becomes true.
+  # Price unknown: on only above the "any price" limit, off only when it is dry enough for a cheap hour.
+  - alias: Too humid for this hour
+    trigger: template
+    value_template: >-
+      {{ is_number(states(humidity)) and not_while | select('is_state', 'on') | list | count == 0
+         and states(humidity) | float > (cheap_limit if not cheap or is_state(cheap, 'on') else any_limit) }}
+    id: "on"
+  - alias: Dry enough
+    trigger: template
+    value_template: >-
+      {{ is_number(states(humidity))
+         and states(humidity) | float <= (any_limit if cheap and is_state(cheap, 'off') else cheap_limit) - 5 }}
+    id: "off"
+  - alias: A window was opened, or whatever else must stop it
+    trigger: template
+    value_template: "{{ not_while | select('is_state', 'on') | list | count > 0 }}"
+    id: "off"
+  - alias: Humidity unknown for 30 minutes
+    trigger: template
+    value_template: "{{ not is_number(states(humidity)) }}"
+    for: { minutes: 30 }
+    id: "off"
+  - alias: The cheap hours are over
+    trigger: state
+    entity_id: !input cheap
+    to: "off"
+    id: check
+  - trigger: state
+    entity_id: !input dehumidifier
+    from: [unavailable, unknown]
+    id: check
+  - trigger: homeassistant
+    event: start
+    id: check
+
+actions:
+  - choose:
+      - alias: "On"
+        conditions:
+          - condition: template
+            value_template: >-
+              {{ is_state(dehumidifier, 'off')
+                 and (trigger.id == 'on' or (trigger.id == 'check' and value is not none and value > limit and not blocked)) }}
+        sequence:
+          - action: homeassistant.turn_on
+            target: { entity_id: !input dehumidifier }
+      - alias: "Off (in expensive hours also between the two limits, when the price goes up)"
+        conditions:
+          - condition: template
+            value_template: >-
+              {{ is_state(dehumidifier, 'on')
+                 and (trigger.id == 'off'
+                      or (trigger.id == 'check' and (blocked or (value is not none and value <= dry)))) }}
+        sequence:
+          - action: homeassistant.turn_off
+            target: { entity_id: !input dehumidifier }

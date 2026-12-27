@@ -1,0 +1,199 @@
+blueprint:
+  name: Number out of range
+  description: >-
+    One alert when a sensor stays too high or too low, and one when it is normal
+    again, with how long it lasted. For mains voltage, room humidity, water
+    pressure, an aquarium, a server, the power of the whole house…
+
+
+    A sensor that is offline is not an alarm, and a dropout doesn't end one.
+    After a Home Assistant restart it checks again. A value that keeps crossing
+    the limit doesn't flood you: it counts as normal only after 2 minutes inside
+    the limit (and the margin you set).
+
+
+    One automation per sensor.
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/system/number_out_of_range.yaml
+  input:
+    sensor:
+      name: Sensor
+      selector: { entity: { domain: [sensor, input_number, number] } }
+    warn_when:
+      name: Warn when the value is
+      default: too_high
+      selector:
+        select:
+          options:
+            - { label: Too high, value: too_high }
+            - { label: Too low, value: too_low }
+            - { label: Too high or too low, value: both }
+    high:
+      name: Too high above
+      default: 100
+      selector: { number: { min: -1000000, max: 1000000, step: any, mode: box } }
+    low:
+      name: Too low below
+      default: 0
+      selector: { number: { min: -1000000, max: 1000000, step: any, mode: box } }
+    wait:
+      name: For at least
+      description: Skips short peaks. 0 warns at once.
+      default: { minutes: 5 }
+      selector: { duration: {} }
+    margin:
+      name: Margin for "normal again"
+      description: The value must come back this far inside the limit.
+      default: 0
+      selector: { number: { min: 0, max: 1000000, step: any, mode: box } }
+    impossible:
+      name: Impossible readings
+      icon: mdi:alert-remove-outline
+      collapsed: true
+      input:
+        ignore_below:
+          name: Ignore readings below
+          description: For example 50 for a voltage sensor that shows 0 when it restarts.
+          default: -1000000
+          selector: { number: { min: -1000000, max: 1000000, step: any, mode: box } }
+        ignore_above:
+          name: Ignore readings above
+          default: 1000000
+          selector: { number: { min: -1000000, max: 1000000, step: any, mode: box } }
+    advice:
+      name: What to do (optional)
+      description: Added to the alert.
+      default: ""
+      selector: { text: {} }
+    critical:
+      name: Critical alert (rings on silent)
+      default: false
+      selector: { boolean: {} }
+    notify_action:
+      name: Notification action
+      default: notify.notify
+      selector: { text: {} }
+
+# One run follows the value from the alert until it is normal again.
+mode: single
+max_exceeded: silent
+
+trigger_variables:
+  ignore_below: !input ignore_below
+  ignore_above: !input ignore_above
+
+variables:
+  sensor: !input sensor
+  warn_when: !input warn_when
+  high: !input high
+  low: !input low
+  margin: !input margin
+  ignore_below: !input ignore_below
+  ignore_above: !input ignore_above
+  wait_input: !input wait
+  advice: !input advice
+  critical: !input critical
+  notify_action: !input notify_action
+  tag: "range-{{ sensor | replace('.', '-') }}"
+  value: "{{ states(sensor) | float(none) }}"
+  kind: >-
+    {% if value is none or not ignore_below <= value <= ignore_above %}ok
+    {% elif warn_when != 'too_low' and value > high %}high
+    {% elif warn_when != 'too_high' and value < low %}low
+    {% else %}ok{% endif %}
+  minutes: >-
+    {{ (wait_input.days | default(0)) * 1440 + (wait_input.hours | default(0)) * 60
+       + (wait_input.minutes | default(0)) + (wait_input.seconds | default(0)) / 60 }}
+
+triggers:
+  - trigger: numeric_state
+    entity_id: !input sensor
+    above: !input high
+    value_template: >-
+      {{ state.state if is_number(state.state) and ignore_below <= state.state | float <= ignore_above else 'unavailable' }}
+    for: !input wait
+    id: high
+  - trigger: numeric_state
+    entity_id: !input sensor
+    below: !input low
+    value_template: >-
+      {{ state.state if is_number(state.state) and ignore_below <= state.state | float <= ignore_above else 'unavailable' }}
+    for: !input wait
+    id: low
+  # A value that was already out of range when Home Assistant started never crosses the limit.
+  - trigger: homeassistant
+    event: start
+    id: start
+
+conditions:
+  - condition: template
+    value_template: "{{ trigger.id == 'start' or trigger.id == kind }}"
+
+actions:
+  - alias: After a restart, give it the usual time
+    if:
+      - condition: trigger
+        id: start
+    then:
+      - delay: !input wait
+  - variables:
+      value: "{{ states(sensor) | float(none) }}"
+      kind: >-
+        {% if value is none or not ignore_below <= value <= ignore_above %}ok
+        {% elif warn_when != 'too_low' and value > high %}high
+        {% elif warn_when != 'too_high' and value < low %}low
+        {% else %}ok{% endif %}
+      since: "{{ as_timestamp(now()) - minutes * 60 }}"
+      name: "{{ states[sensor].name if states[sensor] else sensor }}"
+      unit: "{{ state_attr(sensor, 'unit_of_measurement') or '' }}"
+  - alias: Normal → only take an old alert away after a restart
+    if:
+      - condition: template
+        value_template: "{{ kind == 'ok' }}"
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ trigger.id == 'start' and value is not none }}"
+        then:
+          - action: "{{ notify_action }}"
+            data: { message: clear_notification, data: { tag: "{{ tag }}" } }
+      - stop: In range
+  - action: "{{ notify_action }}"
+    data:
+      title: "{{ '🚨' if critical else '⚠️' }} {{ name }} too {{ kind }}: {{ states(sensor, rounded=true) }}{{ ' ' ~ unit if unit }}"
+      message: >-
+        {{ 'Above' if kind == 'high' else 'Below' }} {{ high if kind == 'high' else low }}{{ ' ' ~ unit if unit }}
+        {{- ' for ' ~ minutes | round(0) | int ~ ' min' if minutes >= 1 }}.{{ ' ' ~ advice if advice }}
+      data: >-
+        {{ {'tag': tag, 'push': {'sound': {'name': 'default', 'critical': 1, 'volume': 1.0}}, 'ttl': 0,
+            'priority': 'high', 'channel': 'alarm_stream'} if critical
+           else {'tag': tag, 'push': {'interruption-level': 'time-sensitive'}} }}
+  - alias: Until it has been normal for 2 minutes (offline is not normal)
+    repeat:
+      sequence:
+        - wait_template: >-
+            {% set v = states(sensor) | float(none) %}
+            {{ v is not none and ignore_below <= v <= ignore_above
+               and (warn_when == 'too_low' or v <= high - margin) and (warn_when == 'too_high' or v >= low + margin) }}
+        - wait_for_trigger:
+            - trigger: template
+              value_template: >-
+                {% set v = states(sensor) | float(none) %}
+                {{ not (v is not none and ignore_below <= v <= ignore_above
+                        and (warn_when == 'too_low' or v <= high - margin) and (warn_when == 'too_high' or v >= low + margin)) }}
+          timeout: { minutes: 2 }
+      until:
+        - condition: template
+          value_template: >-
+            {% set v = states(sensor) | float(none) %}
+            {{ wait.trigger is none and v is not none and ignore_below <= v <= ignore_above
+               and (warn_when == 'too_low' or v <= high - margin) and (warn_when == 'too_high' or v >= low + margin) }}
+  - variables:
+      lasted: "{{ ((as_timestamp(now()) - since) / 60 - 2) | round(0) | int }}"
+  - action: "{{ notify_action }}"
+    data:
+      title: "✅ {{ name }} normal again"
+      message: >-
+        {{ states(sensor, rounded=true) }}{{ ' ' ~ unit if unit }} now. It was too {{ kind }} for about
+        {{ lasted ~ ' min' if lasted < 90 else (lasted / 60) | round(1) ~ ' h' }}.
+      data: { tag: "{{ tag }}" }

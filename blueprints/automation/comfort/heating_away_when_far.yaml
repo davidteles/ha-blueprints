@@ -1,0 +1,239 @@
+blueprint:
+  name: Heating to Away when everyone is far from home
+  description: >-
+    Sets your thermostats to their *Away* preset when everyone has been far from
+    home for a while, and back to *Home* as soon as one of you comes near, so
+    the house is warm when you arrive.
+
+
+    Made for thermostats that answer through a cloud (tado and others): if they
+    don't react when you are on your way home, it tries again after 5 and 15
+    minutes and as soon as they are back online, and tells you after 30 minutes.
+
+
+    - An unknown distance never switches the heating to Away.
+
+    - A *Guest at home* toggle keeps the heating on Home.
+
+    - A preset you choose yourself is left alone, also after a restart. It is
+    changed only when you cross one of the two distances.
+
+
+    You need the **Proximity** integration (one distance sensor per person) and a
+    **Toggle** helper that remembers "back to Home when someone is near".
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/comfort/heating_away_when_far.yaml
+  input:
+    thermostats:
+      name: Thermostat(s) with presets
+      description: For tado one is enough, the preset counts for the whole home.
+      selector: { entity: { domain: climate, multiple: true } }
+    distances:
+      name: Distance from home of each person
+      description: The distance sensors of the Proximity integration.
+      selector: { entity: { domain: sensor, device_class: distance, multiple: true } }
+    memory:
+      name: Toggle helper "Heating back to Home"
+      selector: { entity: { domain: input_boolean } }
+    far_km:
+      name: Far is more than
+      default: 100
+      selector: { number: { min: 5, max: 1000, unit_of_measurement: km, mode: box } }
+    far_minutes:
+      name: For at least
+      default: 10
+      selector: { number: { min: 1, max: 1440, unit_of_measurement: min, mode: box } }
+    near_km:
+      name: Near is less than
+      description: About as far as you travel in the time the house needs to warm up.
+      default: 50
+      selector: { number: { min: 1, max: 1000, unit_of_measurement: km, mode: box } }
+    guest_switch:
+      name: Guest at home toggle (optional)
+      default: []
+      selector: { entity: { domain: [input_boolean, switch, binary_sensor] } }
+    away_preset:
+      name: Name of the Away preset
+      default: away
+      selector: { text: {} }
+    home_preset:
+      name: Name of the Home preset
+      default: home
+      selector: { text: {} }
+    notify_action:
+      name: Notification action
+      default: notify.notify
+      selector: { text: {} }
+
+mode: queued
+max: 10
+
+# A cloud thermostat that refuses a command can end the run with an error, so every try is a run of its own.
+trigger_variables:
+  thermostats: !input thermostats
+  distances: !input distances
+  memory: !input memory
+  guest_switch: !input guest_switch
+  far_km: !input far_km
+  far_minutes: !input far_minutes
+  near_km: !input near_km
+  home_preset: !input home_preset
+  km: { m: 0.001, km: 1, mi: 1.609344, ft: 0.0003048, yd: 0.0009144 }
+
+variables:
+  thermostats: !input thermostats
+  distances: !input distances
+  memory: !input memory
+  guest_switch: !input guest_switch
+  far_km: !input far_km
+  near_km: !input near_km
+  away_preset: !input away_preset
+  home_preset: !input home_preset
+  notify_action: !input notify_action
+  km: { m: 0.001, km: 1, mi: 1.609344, ft: 0.0003048, yd: 0.0009144 }
+  tag: "{{ this.entity_id | replace('.', '-') }}"
+
+triggers:
+  # Everyone far, no guest, still on Home, and not done yet on this trip.
+  - trigger: template
+    value_template: &far >-
+      {% set ns = namespace(far=0) %}
+      {% for d in distances if is_number(states(d))
+         and states(d) | float * km.get(state_attr(d, 'unit_of_measurement'), 1) > far_km %}{% set ns.far = ns.far + 1 %}{% endfor %}
+      {{ ns.far == distances | count and is_state(memory, 'off')
+         and not (guest_switch | length > 0 and is_state(guest_switch, 'on'))
+         and thermostats | select('is_state_attr', 'preset_mode', home_preset) | list | count > 0 }}
+    for: { minutes: !input far_minutes }
+    id: far
+  - trigger: template
+    value_template: *far
+    for: { minutes: "{{ far_minutes + 30 }}" }
+    id: far
+  - trigger: state
+    entity_id: !input guest_switch
+    from: "on"
+    to: "off"
+    id: far
+  # Someone comes near, or a guest arrives.
+  - trigger: numeric_state
+    entity_id: !input distances
+    below: !input near_km
+    value_template: >-
+      {{ state.state | float * km.get(state.attributes.unit_of_measurement, 1) if is_number(state.state) else 'unavailable' }}
+    id: near
+  - trigger: state
+    entity_id: !input guest_switch
+    from: "off"
+    to: "on"
+    id: near
+  # Someone is near, but the thermostats are not back on Home yet.
+  - trigger: template
+    value_template: &not_back >-
+      {% set ns = namespace(near=guest_switch | length > 0 and is_state(guest_switch, 'on')) %}
+      {% for d in distances if is_number(states(d))
+         and states(d) | float * km.get(state_attr(d, 'unit_of_measurement'), 1) < near_km %}{% set ns.near = true %}{% endfor %}
+      {{ ns.near and is_state(memory, 'on') and thermostats | reject('is_state_attr', 'preset_mode', home_preset) | list | count > 0 }}
+    for: { minutes: 5 }
+    id: retry
+  - trigger: template
+    value_template: *not_back
+    for: { minutes: 15 }
+    id: retry
+  - trigger: template
+    value_template: *not_back
+    for: { minutes: 30 }
+    id: late
+  - trigger: state
+    entity_id: !input thermostats
+    from: [unavailable, unknown]
+    id: retry
+  # Someone is near and everything is back on Home: done.
+  - trigger: template
+    value_template: &done >-
+      {% set ns = namespace(near=guest_switch | length > 0 and is_state(guest_switch, 'on')) %}
+      {% for d in distances if is_number(states(d))
+         and states(d) | float * km.get(state_attr(d, 'unit_of_measurement'), 1) < near_km %}{% set ns.near = true %}{% endfor %}
+      {{ ns.near and is_state(memory, 'on') and thermostats | reject('is_state_attr', 'preset_mode', home_preset) | list | count == 0 }}
+    id: done
+  - trigger: homeassistant
+    event: start
+    id: start
+
+actions:
+  - choose:
+      - alias: Everyone far away → Away
+        conditions:
+          - condition: trigger
+            id: [far, start]
+          - condition: template
+            value_template: *far
+        sequence:
+          - alias: After a restart, only if they are still far after the usual time
+            if:
+              - condition: trigger
+                id: start
+            then:
+              - delay: { minutes: !input far_minutes }
+              - if:
+                  - condition: not
+                    conditions:
+                      - condition: template
+                        value_template: *far
+                then:
+                  - stop: Not far any more
+          - action: climate.set_preset_mode
+            target:
+              entity_id: "{{ thermostats | select('is_state_attr', 'preset_mode', home_preset) | list }}"
+            data: { preset_mode: "{{ away_preset }}" }
+          - wait_template: "{{ thermostats | select('is_state_attr', 'preset_mode', away_preset) | list | count > 0 }}"
+            timeout: { minutes: 1 }
+            continue_on_timeout: false
+          - alias: Remember to put it back to Home
+            action: input_boolean.turn_on
+            target: { entity_id: !input memory }
+      - alias: Back on Home → nothing left to do
+        conditions:
+          - condition: template
+            value_template: *done
+        sequence:
+          - action: input_boolean.turn_off
+            target: { entity_id: !input memory }
+          - action: "{{ notify_action }}"
+            continue_on_error: true
+            data: { message: clear_notification, data: { tag: "{{ tag }}" } }
+      - alias: Someone near, or a guest → Home
+        conditions:
+          - alias: After Away by this automation, or when a distance was really seen crossing the line (not a phone that came back online)
+            condition: template
+            value_template: >-
+              {{ (trigger.id in ['near', 'retry', 'late', 'start'] and is_state(memory, 'on'))
+                 or (trigger.id == 'near' and trigger.from_state is not none
+                     and trigger.from_state.state not in ['unknown', 'unavailable']) }}
+          - condition: template
+            value_template: >-
+              {% set ns = namespace(near=guest_switch | length > 0 and is_state(guest_switch, 'on')) %}
+              {% for d in distances if is_number(states(d))
+                 and states(d) | float * km.get(state_attr(d, 'unit_of_measurement'), 1) < near_km %}{% set ns.near = true %}{% endfor %}
+              {{ ns.near and thermostats | reject('is_state_attr', 'preset_mode', home_preset) | list | count > 0 }}
+        sequence:
+          - action: input_boolean.turn_on
+            target: { entity_id: !input memory }
+          - if:
+              - condition: trigger
+                id: late
+            then:
+              - action: "{{ notify_action }}"
+                continue_on_error: true
+                data:
+                  title: 🌡️ The heating is still on Away
+                  message: >-
+                    {{ 'A guest is at home' if guest_switch | length > 0 and is_state(guest_switch, 'on') else 'Someone is on the way home' }},
+                    but the thermostat hasn't answered for 30 minutes. Set it to Home in its own app, or wait: Home Assistant does it as soon as it is back.
+                  data: { tag: "{{ tag }}" }
+          - variables:
+              online: "{{ thermostats | reject('is_state_attr', 'preset_mode', home_preset) | reject('is_state', 'unavailable') | list }}"
+          - condition: template
+            value_template: "{{ online | count > 0 }}"
+          - action: climate.set_preset_mode
+            target: { entity_id: "{{ online }}" }
+            data: { preset_mode: "{{ home_preset }}" }
