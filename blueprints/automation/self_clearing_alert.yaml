@@ -5,6 +5,14 @@ blueprint:
     door left open…), send a phone notification. When it turns off again, the
     notification disappears from the phone by itself. Uses the Home Assistant
     Companion app's tag and clear_notification.
+
+
+    After a Home Assistant restart it checks again: a problem that is still
+    there is told (again), and an old notification of a solved one is taken away.
+
+
+    Not urgent? Choose a zone in *Wait until someone is home*, and nobody is
+    bothered with a full water tank while they are out.
   domain: automation
   source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/self_clearing_alert.yaml
   input:
@@ -27,6 +35,13 @@ blueprint:
       name: Message
       default: "Something needs attention."
       selector: { text: { multiline: true } }
+    home_zone:
+      name: Wait until someone is home (optional)
+      description: >-
+        Your Home zone. While nobody is there, the notification waits; it is sent
+        5 minutes after someone is back, if the problem is still there.
+      default: []
+      selector: { entity: { domain: zone } }
     tag:
       name: Notification tag
       description: Unique per alert, so it replaces and clears the right notification.
@@ -43,23 +58,57 @@ triggers:
     entity_id: !input problem
     to: "off"
     id: cleared
+  # A problem that was already there when Home Assistant started never turns on.
+  - trigger: homeassistant
+    event: start
+    id: start
 variables:
+  problem: !input problem
+  home_zone: !input home_zone
   tag: !input tag
 actions:
-  - choose:
-      - conditions: [{ condition: trigger, id: problem }]
-        sequence:
-          - domain: mobile_app
-            type: notify
-            device_id: !input notify_device
-            title: !input title
-            message: !input message
-            data: { tag: "{{ tag }}" }
-      - conditions: [{ condition: trigger, id: cleared }]
-        sequence:
-          - domain: mobile_app
-            type: notify
-            device_id: !input notify_device
-            message: clear_notification
-            data: { tag: "{{ tag }}" }
-mode: queued
+  - alias: After a restart, wait as usual (a sensor that comes back later starts its own run)
+    if:
+      - condition: trigger
+        id: start
+    then:
+      - delay: !input delay
+      - if:
+          - condition: not
+            conditions:
+              - condition: state
+                entity_id: !input problem
+                state: ["on", "off"]
+                for: !input delay
+        then:
+          - stop: Offline, or it came back during the wait
+  - alias: Nobody home and not urgent → wait for someone, or until it is solved
+    if:
+      - condition: template
+        value_template: >-
+          {{ trigger.id != 'cleared' and is_state(problem, 'on') and home_zone | length > 0 and states(home_zone) | int(1) == 0 }}
+    then:
+      - wait_template: "{{ states(home_zone) | int(0) > 0 or is_state(problem, 'off') }}"
+      - if:
+          - condition: template
+            value_template: "{{ not is_state(problem, 'off') }}"
+        then:
+          - delay: { minutes: 5 }
+  - if:
+      - condition: template
+        value_template: "{{ trigger.id != 'cleared' and not is_state(problem, 'off') }}"
+    then:
+      - domain: mobile_app
+        type: notify
+        device_id: !input notify_device
+        title: !input title
+        message: !input message
+        data: { tag: "{{ tag }}" }
+    else:
+      - domain: mobile_app
+        type: notify
+        device_id: !input notify_device
+        message: clear_notification
+        data: { tag: "{{ tag }}" }
+# Solved, or a new problem: a run that is still waiting is no longer needed.
+mode: restart

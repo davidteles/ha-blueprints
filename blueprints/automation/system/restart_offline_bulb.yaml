@@ -5,7 +5,8 @@ blueprint:
     cut. If your bulb is powered through a smart relay (a Shelly or similar
     behind the wall switch), this power-cycles the relay when the bulb has been
     unavailable for a while. Bulbs come back *on* after a power cut, so it can
-    switch it off again afterwards. A relay that is off stays off.
+    switch it off again afterwards, unless it was on before it dropped out. A
+    relay that is off stays off.
 
 
     Never use this on a relay that also powers anything else.
@@ -24,6 +25,7 @@ blueprint:
       selector: { duration: {} }
     off_after:
       name: Switch the bulb off once it's back
+      description: Only if it wasn't on before it dropped offline.
       default: true
       selector: { boolean: {} }
 
@@ -34,6 +36,7 @@ variables:
   bulb: !input bulb
   relay: !input relay
   off_after: !input off_after
+  was_on: "{{ trigger.from_state is not none and trigger.from_state.state == 'on' }}"
 
 triggers:
   - trigger: state
@@ -58,7 +61,7 @@ actions:
     continue_on_timeout: false
   - if:
       - condition: template
-        value_template: "{{ off_after }}"
+        value_template: "{{ off_after and not was_on }}"
     then:
       - action: light.turn_off
         target: { entity_id: "{{ bulb }}" }

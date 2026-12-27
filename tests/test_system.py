@@ -219,7 +219,7 @@ BULB, RELAY = "light.desk_bulb", "switch.desk_relay"
 
 @pytest.fixture
 async def desk(hass, load_blueprint):
-    hass.states.async_set(BULB, "on")
+    hass.states.async_set(BULB, "off")
     hass.states.async_set(RELAY, "on")
     calls = {f"{domain}.{name}": async_mock_service(hass, domain, name)
              for domain in ("switch", "light") for name in ("turn_on", "turn_off")}
@@ -236,6 +236,18 @@ async def test_bulb_dropped_offline_is_power_cycled(hass, desk, later):
     hass.states.async_set(BULB, "on")
     await settle(hass)
     assert len(desk["light.turn_off"]) == 1, "it comes back on after a power cut"
+
+
+async def test_bulb_that_was_on_stays_on(hass, desk, later):
+    hass.states.async_set(BULB, "on")
+    await settle(hass)
+    hass.states.async_set(BULB, "unavailable")
+    await later(seconds=31)
+    await later(seconds=3)
+    assert len(desk["switch.turn_on"]) == 1
+    hass.states.async_set(BULB, "on")
+    await settle(hass)
+    assert not desk["light.turn_off"], "someone was using it"
 
 
 async def test_relay_switched_off_on_purpose_stays_off(hass, desk, later):
