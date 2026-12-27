@@ -2,6 +2,41 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/); each entry links to its full release notes on GitHub, which also say how each change was tested.
 
+## [1.23.0] — 2026-12-27
+
+13 new blueprints ([#74](https://github.com/davidteles/ha-blueprints/pull/74)), and a review of all the others: what happens after a restart, or when a device drops offline for a moment ([#71](https://github.com/davidteles/ha-blueprints/pull/71), [#72](https://github.com/davidteles/ha-blueprints/pull/72), [#73](https://github.com/davidteles/ha-blueprints/pull/73)).
+
+**New**
+
+- **Lights:** *Presence light where your hand wins* (on when someone comes in and it's dark, off when the room is empty, and what you switch or dim yourself stays), *Light that follows a door*, *Lights that follow another light* and *Light off if forgotten*.
+- **Safety:** *Freezer watch* (plug off, not cooling, running without a break, or offline), *A room lost its power*, *Photos when the alarm goes off* and *A second alarm that follows the main one*.
+- **Comfort:** *Dehumidifier in the cheap hours*, with a mold limit that counts at any price, and *Heating to Away when everyone is far*.
+- **Leaving:** *Away simulation*, a different evening every day, with no helpers.
+- **Housekeeping:** *Low battery list* (once a day, silent when all is well) and *A number is out of range*.
+
+**Fixed: dropouts, restarts and units**
+
+- **EV charging:** a Wallbox says *Disconnected* when the **charger** lost its internet connection, not when the car left. The load balancer forgot its own pause and never resumed the car, and the Live Activity closed. Both now treat it as offline. *Session cost* lost kWh while the charger or the price was offline. *Charger locked* stayed on the phone after unplugging.
+- **Live Activities (EV, appliance, robot vacuum):** cards closed or were sent again after a short dropout. A clean that ended while the robot was offline never said "finished".
+- **Notification style *Normal*:** sends once per status, not at every battery or power update ([#70](https://github.com/davidteles/ha-blueprints/pull/70)).
+- **Laundry:** a wash that ended while the washer was offline was missed. Drying the same load cleared "laundry waiting". Rain in inches counted as millimeters.
+- **Alerts that stayed, or never came:** weather warnings, sensors that were already offline at a restart, *Door left open*, and *Alert that clears itself*, which can now also wait until someone is home.
+- **Gas alarm:** it got the carbon monoxide text and switched lights on. It now has its own text and switches nothing.
+- **Reload a cloud integration:** it now notices an integration that failed to start, tells you when a new sign-in is needed instead of reloading, and tries again every 3 hours in a long outage. It names the integration entry, because Home Assistant drops reloading by entity in 2027.4.
+- **Buttons, comfort, shopping and energy:** the button presses of more brands are known, and none runs twice. *Close the windows* no longer restarts its quiet time, and *Keep rooms cool* leaves blinds that someone closed further. *Buy again* learns what you buy most. The monthly summary and night standby work with any unit. The full list is in [#71](https://github.com/davidteles/ha-blueprints/pull/71).
+
+**Tests**
+
+- All 59 blueprints now have scenario tests: 530, up from 174, on Home Assistant 2026.10.4 and 2026.12.3.
+- `python tools/try_in_home_assistant.py` ([#76](https://github.com/davidteles/ha-blueprints/pull/76)) imports all 59 into a real, throw-away Home Assistant 2026.12.3 and drives the 13 new ones with stand-in devices, also through a restart: 52 of 52 checks passed. All 59 import from their README link.
+- Not tried with a real alarm, freezer, thermostat, charger or phone.
+
+_Upgrading:_ re-import the blueprints you use. Three of them change how they work:
+
+- **Add a buy-again item:** something ticked off before now gets a new line, so every purchase counts. Choose *Reopen the old line* to keep the old behavior.
+- **Weather warning push:** the *clear levels* input is gone. Automations that still have it keep working.
+- **Pause heavy apps during backups:** needs Home Assistant 2026.2 or later, and now says so.
+
 ## [1.22.0] — 2026-12-17
 
 New: a notification style dropdown for the EV charging and robot vacuum Live Activities ([#68](https://github.com/davidteles/ha-blueprints/pull/68)).
@@ -301,6 +336,9 @@ Live Activities, forgotten phone, backup pause.
 - **Shopping:** buy-again ranking, add without duplicates (script), shopping list by voice.
 - **Small helpers:** pause an appliance while a window is open, alert that clears itself.
 
+[1.23.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.23.0
+[1.22.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.22.0
+[1.21.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.21.0
 [1.20.4]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.20.4
 [1.20.3]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.20.3
 [1.20.2]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.20.2
