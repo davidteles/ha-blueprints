@@ -47,7 +47,7 @@ No personal data, keys, tokens, codes or private hostnames, ever. Screenshots ar
 
 - `--ha 2026.12.3`: on another Home Assistant version
 - `--links`: also import every blueprint the way the README buttons do, from GitHub
-- `--evening`: also the whole away-simulation evening (about 50 minutes)
+- `--evening`: also how the away simulation ends the evening (about 18 minutes)
 - `python tools/try_in_home_assistant.py freezer_watch`: only that one
 
 Add a try for a new blueprint, next to the others in that file.
