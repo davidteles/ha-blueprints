@@ -1,0 +1,88 @@
+blueprint:
+  name: Alarm photo to your phones
+  description: >-
+    When the alarm goes off, each camera you pick takes a photo and your phones
+    get it at once: you see whether it is a burglar, a balloon or the cat. The
+    photos are also kept in Home Assistant's media folder.
+
+
+    Cameras take turns, so put the most useful one first. A camera that is
+    offline is skipped; if none can take a photo, the message says so.
+
+
+    Works with any alarm_control_panel (Alarmo, a manual alarm, a cloud alarm).
+    Home Assistant OS and Container keep the photos in /media.
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/safety/alarm_photo.yaml
+  input:
+    alarm:
+      name: Alarm panel
+      selector: { entity: { domain: alarm_control_panel } }
+    cameras:
+      name: Cameras
+      selector: { entity: { domain: camera, multiple: true } }
+    before:
+      name: Do this first (optional)
+      description: For example wake a camera or switch a light on. Add a delay here if the camera needs time.
+      default: []
+      selector: { action: {} }
+    folder:
+      name: Folder inside /media
+      default: alarm_photos
+      selector: { text: {} }
+    notify_action:
+      name: Notification action
+      description: e.g. notify.mobile_app_your_phone, or a notify group for several phones.
+      default: notify.notify
+      selector: { text: {} }
+
+mode: queued
+max: 3
+max_exceeded: silent
+
+variables:
+  cameras: !input cameras
+  folder: !input folder
+  notify_action: !input notify_action
+
+triggers:
+  - trigger: state
+    entity_id: !input alarm
+    to: triggered
+
+actions:
+  - alias: First the optional actions (a problem there must not stop the photos)
+    sequence: !input before
+    continue_on_error: true
+  - variables:
+      online: "{{ expand(cameras) | rejectattr('state', 'in', ['unavailable', 'unknown']) | map(attribute='entity_id') | list }}"
+      # expand() sorts by name: keep the order you chose
+      ready: "{{ cameras | select('in', online) | list }}"
+  - if:
+      - condition: template
+        value_template: "{{ ready | count == 0 }}"
+    then:
+      - action: "{{ notify_action }}"
+        data:
+          title: 📷 Alarm, but no photo
+          message: "The alarm went off at {{ now().strftime('%H:%M') }} and no camera is online."
+          data: { tag: alarm-photo, push: { interruption-level: time-sensitive } }
+      - stop: No camera online
+  - repeat:
+      for_each: "{{ ready }}"
+      sequence:
+        - variables:
+            file: "{{ folder }}/{{ now().strftime('%Y-%m-%d_%H-%M-%S') }}_{{ repeat.item.split('.')[1] }}.jpg"
+        - action: camera.snapshot
+          target: { entity_id: "{{ repeat.item }}" }
+          data: { filename: "/media/{{ file }}" }
+          continue_on_error: true
+        - action: "{{ notify_action }}"
+          continue_on_error: true
+          data:
+            title: "📷 Alarm: {{ states[repeat.item].name }}"
+            message: "Photo of {{ now().strftime('%H:%M:%S') }}. Press and hold to see it larger."
+            data:
+              image: "/media/local/{{ file }}"
+              tag: "alarm-photo-{{ repeat.item.split('.')[1] }}"
+              push: { interruption-level: time-sensitive }

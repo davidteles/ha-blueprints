@@ -1,0 +1,172 @@
+blueprint:
+  name: Second alarm follows the main alarm
+  description: >-
+    Many cameras and sirens have an alarm of their own. This keeps it in step
+    with your main alarm, also when you arm or disarm that one by hand, with a
+    keypad or a button:
+
+
+    - Main alarm **off** → the second one goes off a few seconds later, so a
+    forgotten camera doesn't sound when you walk past it.
+
+    - **Home / night** → the second one goes on (or not, your choice).
+
+    - **Away** → the second one goes on when nobody is home any more, or after
+    10 minutes, so walking past the camera on your way out stays quiet.
+
+
+    It checks the result and tries up to 3 times, because cloud cameras are slow.
+    If the second alarm still didn't follow, you get a message.
+
+
+    One direction only: the second alarm never changes the main one. After a
+    restart or a dropout it checks both again, but it never switches the second
+    alarm off while nobody is home.
+
+
+    Don't type a code anywhere here. If the second alarm needs one, set a default
+    code in that entity's own settings.
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/safety/alarm_follows_alarm.yaml
+  input:
+    main:
+      name: Main alarm
+      selector: { entity: { domain: alarm_control_panel } }
+    second:
+      name: Second alarm (it follows)
+      selector: { entity: { domain: alarm_control_panel } }
+    at_home:
+      name: Main alarm on while you are at home (home or night)
+      default: alarm_arm_away
+      selector:
+        select:
+          options:
+            - { label: Second alarm to away, value: alarm_arm_away }
+            - { label: Second alarm to home, value: alarm_arm_home }
+            - { label: Second alarm to night, value: alarm_arm_night }
+            - { label: Leave the second alarm off, value: "off" }
+    home_zone:
+      name: Home zone
+      default: zone.home
+      selector: { entity: { domain: zone } }
+    leave_wait:
+      name: Away while a phone still says "home" — wait at most
+      default: { minutes: 10 }
+      selector: { duration: {} }
+    hold:
+      name: Never switch on while one of these is on (optional)
+      description: For example the garage door, or a sensor that sees someone in the garage. Gives up after 20 minutes.
+      default: []
+      selector: { entity: { domain: [binary_sensor, input_boolean, cover], multiple: true } }
+    check_after:
+      name: The second alarm shows its new state within
+      description: Local alarms need a few seconds, cloud cameras often a minute.
+      default: 60
+      selector: { number: { min: 5, max: 300, unit_of_measurement: s } }
+    notify_action:
+      name: Notification action
+      default: notify.notify
+      selector: { text: {} }
+
+# A new change of the main alarm stops whatever this was still doing.
+mode: restart
+
+variables:
+  main: !input main
+  second: !input second
+  at_home: !input at_home
+  home_zone: !input home_zone
+  hold: !input hold
+  check_after: !input check_after
+  notify_action: !input notify_action
+  second_name: "{{ states[second].name if states[second] else second }}"
+  tag: "alarm-{{ second | replace('.', '-') }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input main
+    to: [disarmed, armed_home, armed_night, armed_away, armed_vacation, armed_custom_bypass]
+  # The second alarm was offline when it should have followed.
+  - trigger: state
+    entity_id: !input second
+    from: unavailable
+    id: back
+  - trigger: homeassistant
+    event: start
+    id: start
+
+actions:
+  - if:
+      - condition: trigger
+        id: start
+    then:
+      - delay: { minutes: 2 }
+  - choose:
+      - alias: Main alarm off → second alarm off
+        conditions:
+          - condition: state
+            entity_id: !input main
+            state: disarmed
+          - alias: Someone is home, or it was really switched off (not a restart, a dropout or a failed arming in an empty house)
+            condition: template
+            value_template: >-
+              {{ states(home_zone) | int(0) > 0
+                 or (trigger.id not in ['back', 'start'] and trigger.from_state is not none
+                     and trigger.from_state.state not in ['unknown', 'unavailable', 'arming']) }}
+        sequence:
+          - repeat:
+              sequence:
+                - condition: template
+                  value_template: "{{ states(second) != 'disarmed' }}"
+                - action: alarm_control_panel.alarm_disarm
+                  target: { entity_id: !input second }
+                  continue_on_error: true
+                - wait_template: "{{ is_state(second, 'disarmed') }}"
+                  timeout: { seconds: "{{ check_after | int }}" }
+              until:
+                - condition: template
+                  value_template: "{{ is_state(second, 'disarmed') or repeat.index >= 3 }}"
+          - condition: template
+            value_template: "{{ states(second) not in ['disarmed', 'unavailable', 'unknown'] }}"
+          - action: "{{ notify_action }}"
+            data:
+              title: "⚠️ {{ second_name }} is still on"
+              message: The main alarm is off, but this one didn't switch off. Turn it off in its own app before you go near it.
+              data: { tag: "{{ tag }}", push: { interruption-level: time-sensitive } }
+      - alias: Main alarm on → second alarm on
+        conditions:
+          - condition: template
+            value_template: >-
+              {{ states(main).startswith('armed_') and (at_home != 'off' or states(main) not in ['armed_home', 'armed_night']) }}
+        sequence:
+          - variables:
+              night: "{{ states(main) in ['armed_home', 'armed_night'] }}"
+          - alias: Away → wait until nobody is home
+            if:
+              - condition: template
+                value_template: "{{ not night }}"
+            then:
+              - wait_template: "{{ states(home_zone) | int(0) == 0 }}"
+                timeout: !input leave_wait
+          - alias: Not while someone may still be near it
+            wait_template: "{{ hold | select('is_state', ['on', 'open', 'opening', 'closing']) | list | count == 0 }}"
+            timeout: { minutes: 20 }
+          - repeat:
+              sequence:
+                - condition: template
+                  value_template: "{{ states(second) in ['disarmed', 'unavailable', 'unknown'] }}"
+                - action: "alarm_control_panel.{{ at_home if night else 'alarm_arm_away' }}"
+                  target: { entity_id: !input second }
+                  continue_on_error: true
+                - wait_template: "{{ states(second) not in ['disarmed', 'unavailable', 'unknown'] }}"
+                  timeout: { seconds: "{{ check_after | int }}" }
+              until:
+                - condition: template
+                  value_template: "{{ states(second) not in ['disarmed', 'unavailable', 'unknown'] or repeat.index >= 3 }}"
+          - condition: template
+            value_template: "{{ is_state(second, 'disarmed') }}"
+          - action: "{{ notify_action }}"
+            data:
+              title: "⚠️ {{ second_name }} is not on"
+              message: The main alarm is on, but this one didn't switch on. The main alarm is not affected.
+              data: { tag: "{{ tag }}" }
