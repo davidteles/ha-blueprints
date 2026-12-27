@@ -4,7 +4,9 @@ from __future__ import annotations
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 
-from homeassistant.helpers import entity_registry as er
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import ATTR_RESTORED
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 
 from .conftest import settle
 
@@ -55,7 +57,8 @@ async def cloud(hass, load_blueprint, notify, freezer):
     freezer.move_to("2026-12-01 10:10:00+00:00")
     registry, entities = er.async_get(hass), {}
     for name in ("tado", "netatmo"):
-        entry = MockConfigEntry(domain=name, title=name, entry_id=f"{name}_entry")
+        # An account is named after an email address or a home, not after its integration.
+        entry = MockConfigEntry(domain=name, title=f"My {name} account", entry_id=f"{name}_entry")
         entry.add_to_hass(hass)
         entities[name] = [
             registry.async_get_or_create("sensor", name, f"{name}{n}", config_entry=entry).entity_id for n in range(4)]
@@ -128,6 +131,77 @@ async def test_another_integration_that_fails_meanwhile_does_not_wait(hass, clou
     await _hours(later, 1.1)
     assert _titles(sent)[2:] == ["🔄 Reloading netatmo", "⚠️ netatmo is still down"]
     assert len(reloads) == 2
+
+
+@pytest.fixture
+def tado_entry(hass, cloud):
+    """The tado account; its state is put back, or Home Assistant would try to unload the real integration."""
+    entry = hass.config_entries.async_get_entry("tado_entry")
+    yield entry
+    entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+
+
+async def test_an_integration_that_fails_to_start_is_down_too(hass, cloud, tado_entry, later):
+    """Home Assistant then only has place-holders for its entities, all unavailable."""
+    _, reloads, sent = cloud
+    tado_entry.mock_state(hass, ConfigEntryState.SETUP_RETRY)
+    for n in range(4):
+        hass.states.async_set(f"sensor.tado_tado{n}", "unavailable", {ATTR_RESTORED: True})
+    await _hours(later, 5)
+    assert [c.data for c in reloads] == [{"entry_id": "tado_entry"}] * 2, "now, and again hours later"
+    assert _titles(sent) == ["🔄 Reloading tado", "⚠️ tado is still down"]
+    assert "4 of 4 entities" in sent[0].data["message"] and "4 of 4 entities" in sent[1].data["message"]
+
+
+async def test_leftovers_of_an_integration_that_works_do_not_count(hass, cloud, tado_entry, later):
+    """Entities it no longer provides stay unavailable until somebody deletes them."""
+    _, reloads, sent = cloud
+    tado_entry.mock_state(hass, ConfigEntryState.LOADED)
+    for n in range(3):
+        hass.states.async_set(f"sensor.tado_tado{n}", "unavailable", {ATTR_RESTORED: True})
+    await _hours(later, 2)
+    assert not reloads and not sent
+
+
+async def test_an_expired_login_is_not_tried_again_and_again(hass, cloud, later):
+    """Home Assistant is asking for a new sign-in: a reload only repeats the login that failed."""
+    set_state, reloads, sent = cloud
+    set_state("tado", "unavailable")
+    ir.async_create_issue(hass, "homeassistant", "config_entry_reauth_tado_tado_entry", is_fixable=False,
+                          severity=ir.IssueSeverity.ERROR, translation_key="config_entry_reauth")
+    await _hours(later, 9)
+    assert not reloads
+    assert _titles(sent) == ["🔑 tado needs you to sign in again"]
+    ir.async_delete_issue(hass, "homeassistant", "config_entry_reauth_tado_tado_entry")
+    set_state("tado", "21")
+    await _hours(later, 1)
+    assert _titles(sent)[1:] == ["✅ tado is back"]
+
+
+async def test_a_reload_that_ends_in_a_sign_in_request_says_so(hass, cloud, later):
+    set_state, reloads, sent = cloud
+    set_state("tado", "unavailable")
+    await _hours(later, 0.85)  # 11:00, the check that finds it
+    assert len(reloads) == 1
+    ir.async_create_issue(hass, "homeassistant", "config_entry_reauth_tado_tado_entry", is_fixable=False,
+                          severity=ir.IssueSeverity.ERROR, translation_key="config_entry_reauth")
+    await _hours(later, 9)
+    assert _titles(sent) == ["🔄 Reloading tado", "🔑 tado needs you to sign in again"]
+    assert len(reloads) == 1
+
+
+async def test_the_name_of_the_account_works_too(hass, load_blueprint, notify, later, freezer):
+    freezer.move_to("2026-12-01 10:10:00+00:00")
+    for n, title in enumerate(("Home", "Holiday home")):
+        entry = MockConfigEntry(domain="tado", title=title, entry_id=f"account{n}")
+        entry.add_to_hass(hass)
+        entity = er.async_get(hass).async_get_or_create("sensor", "tado", title, config_entry=entry).entity_id
+        hass.states.async_set(entity, "unavailable")
+    await load_blueprint("system/reload_unavailable_integration.yaml", {
+        "integrations": "Holiday home", "notify_action": "notify.phone"})
+    reloads = async_mock_service(hass, "homeassistant", "reload_config_entry")
+    await _hours(later, 1)
+    assert [c.data for c in reloads] == [{"entry_id": "account1"}]
 
 
 async def test_half_of_the_entities_is_not_enough(hass, cloud, later):
