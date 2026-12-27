@@ -14,6 +14,8 @@ from pytest_homeassistant_custom_component.common import async_mock_service
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from .conftest import owned_by
+
 LIMIT, CAP, V = 28.5, 20, 230
 HOUSE, CHARGER = "sensor.house_power", "sensor.charger_power"
 CURRENT, STATUS, MEMORY = "number.charger_current", "sensor.charger_status", "input_text.balancer"
@@ -222,6 +224,23 @@ async def test_unplugging_forgets_the_pause(hass, balancer, later):
     await sim.run(400, balancer)
     assert ("pause" in [c for _, c in sim.commands]) and sim.memory()["p"] == 0
     assert "resume" not in [c for _, c in sim.commands]
+
+
+async def test_wallbox_offline_keeps_the_pause_and_resumes_later(hass, balancer, later):
+    """Wallbox says "Disconnected" when the *charger* lost its connection; the car is still plugged in."""
+    owned_by(hass, STATUS, "wallbox")
+    sim = Sim(hass, later, lambda t: 27.0 if 60 <= t < 600 else 3.0, status_at={200: "Disconnected", 400: "Paused"})
+    await sim.run(390, balancer)
+    assert [c for _, c in sim.commands][-1] == "pause" and sim.memory()["p"] == 1, "it still knows it paused the car"
+    await sim.run(900, balancer)
+    assert [c for _, c in sim.commands if c in ("pause", "resume")] == ["pause", "resume"], sim.commands
+    assert sim.status == "Charging"
+
+
+async def test_disconnected_means_no_car_on_other_chargers(hass, balancer, later):
+    sim = Sim(hass, later, lambda t: 27.0 if t >= 60 else 3.0, status_at={200: "Disconnected"})
+    await sim.run(400, balancer)
+    assert ("pause" in [c for _, c in sim.commands]) and sim.memory()["p"] == 0
 
 
 async def test_quiet_charge_sends_nothing(hass, balancer, later):

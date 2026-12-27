@@ -5,7 +5,7 @@ import pytest
 
 from homeassistant.core import HomeAssistant
 
-from .conftest import settle
+from .conftest import owned_by, settle
 
 STATE, PLUG, CHARGER, CAR = "sensor.car_charging_state", "binary_sensor.car_plug", "sensor.wallbox_status", "device_tracker.car"
 BATTERY, LIMIT, POWER, LEFT, PHASE = "sensor.car_battery", "sensor.car_limit", "sensor.car_power", "sensor.car_time_left", "input_text.car_phase"
@@ -223,3 +223,31 @@ async def test_power_in_watts_is_shown_in_kilowatts(hass, ev, later):
     hass.states.async_set(STATE, "charging")
     await later(seconds=20)
     assert " · 7.4 kW" in _cards(ev)[-1][1], _cards(ev)[-1][1]
+
+
+@pytest.mark.parametrize("start", [{STATE: "charging", PLUG: "on", CHARGER: "Charging", CAR: "home", LEFT: ("30", "min")}])
+@pytest.mark.parametrize(("domain", "phase"), [("wallbox", "charging"), ("another_brand", "none")])
+async def test_disconnected_is_a_wallbox_without_internet_but_no_car_elsewhere(hass, ev, later, domain, phase):
+    """Wallbox says "Disconnected" when the charger itself is offline; other brands when no car is plugged in."""
+    owned_by(hass, CHARGER, domain)
+    hass.states.async_set(POWER, "7.2")  # any trigger: the card starts as charging
+    await later(seconds=20)
+    assert hass.states.get(PHASE).state == "charging"
+    cleared = _cleared(ev).count("live_car_charging")
+    hass.states.async_set(CHARGER, "Disconnected")
+    await later(seconds=90)
+    assert hass.states.get(PHASE).state == phase
+    assert (_cleared(ev).count("live_car_charging") > cleared) == (phase == "none")
+
+
+@pytest.mark.parametrize("start", [{STATE: "unavailable", PLUG: "unavailable", CHARGER: "Charging", CAR: "home", LEFT: ("unavailable", "min")}])
+async def test_unplugged_while_the_wallbox_was_offline_closes_the_card(hass, ev, later):
+    owned_by(hass, CHARGER, "wallbox")
+    hass.states.async_set(POWER, "7.2")
+    await later(seconds=20)
+    hass.states.async_set(CHARGER, "Disconnected")
+    await later(minutes=20)
+    assert hass.states.get(PHASE).state == "charging", "nobody can tell: the card stays as it is"
+    hass.states.async_set(CHARGER, "Ready")
+    await later(seconds=20)
+    assert hass.states.get(PHASE).state == "none"

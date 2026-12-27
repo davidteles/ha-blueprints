@@ -36,7 +36,8 @@ blueprint:
       goes silent, or the two meters stop reporting together (no pair within the
       pairing time), for 2 minutes while charging, it drops to the minimum
       current. While the charger's status is unknown or unavailable it sends
-      nothing.
+      nothing. The same goes for a Wallbox that says *Disconnected*: the charger
+      lost its internet connection, the car is still plugged in.
 
     - It only forgets its own pause when the car is unplugged or someone resumed
       the charger themselves.
@@ -118,6 +119,9 @@ blueprint:
           selector: { text: {} }
         unplugged_values:
           name: Status values that mean no car (comma-separated)
+          description: >-
+            On a Wallbox, *Disconnected* always counts as "the charger is offline",
+            even when it's in this list.
           default: Ready, Disconnected, Locked
           selector: { text: {} }
         pause_actions:
@@ -208,9 +212,12 @@ variables:
     {%- set cap = state_attr(charger_current, 'max') | int(32) -%}
     {%- set wb = states(charger_current) | int(none) -%}
     {%- set status = states(status_entity) -%}
-    {%- set known = status not in ['unknown', 'unavailable', 'none', ''] -%}
+    {#- Wallbox says "Disconnected" when the charger lost its connection, not when the car left -#}
+    {%- set entry = config_entry_id(status_entity) if status == 'Disconnected' else none -%}
+    {%- set offline = entry is not none and config_entry_attr(entry, 'domain') == 'wallbox' -%}
+    {%- set known = status not in ['unknown', 'unavailable', 'none', ''] and not offline -%}
     {%- set charging = status == charging_value -%}
-    {%- set unplugged = status in (unplugged_values.split(',') | map('trim') | list) -%}
+    {%- set unplugged = known and status in (unplugged_values.split(',') | map('trim') | list) -%}
     {%- set paused_status = known and (paused_value | lower) in (status | lower) -%}
     {%- set fresh = hs is not none and cs is not none and hp is not none and cp is not none
          and (now() - hs.last_reported).total_seconds() <= 120 and (now() - cs.last_reported).total_seconds() <= 120 -%}

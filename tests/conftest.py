@@ -13,9 +13,14 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from pytest_homeassistant_custom_component.common import async_fire_time_changed, async_mock_service
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
 
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -94,3 +99,16 @@ def later(hass: HomeAssistant, freezer):
         async_fire_time_changed(hass, dt_util.utcnow())
         await settle(hass)
     return _later
+
+
+def owned_by(hass: HomeAssistant, entity_id: str, domain: str) -> None:
+    """Make a test state belong to an integration (a registry entry with a config entry)."""
+    entry = MockConfigEntry(domain=domain, title="Test")
+    entry.add_to_hass(hass)
+    old = hass.states.get(entity_id)
+    hass.states.async_remove(entity_id)  # an id that is in use would get "_2"
+    platform, object_id = entity_id.split(".")
+    registered = er.async_get(hass).async_get_or_create(
+        platform, domain, object_id, suggested_object_id=object_id, config_entry=entry)
+    assert registered.entity_id == entity_id
+    hass.states.async_set(entity_id, old.state, old.attributes)

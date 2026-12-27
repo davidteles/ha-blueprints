@@ -120,9 +120,10 @@ actions:
           - variables:
               kwh: "{{ states(energy_entity) | float(0) }}"
               stored: "{{ (states(last_entity) ~ '|').split('|')[0] | float(-1) }}"
-          # Never store "unavailable". After a dropout, store only a session that isn't there yet.
+          # Never store "unavailable". After a dropout, store only a session that isn't there yet
+          # (0.3 kWh apart: the charger's last reading can arrive after the session was stored).
           - condition: template
-            value_template: "{{ kwh > 0 and (not was_offline or kwh != stored) }}"
+            value_template: "{{ kwh > 0 and (not was_offline or (kwh - stored) | abs > 0.3) }}"
           - action: input_text.set_value
             target: { entity_id: "{{ last_entity }}" }
             data:

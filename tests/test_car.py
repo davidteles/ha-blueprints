@@ -235,3 +235,19 @@ async def test_last_session_that_ended_while_offline(hass, session, later):
     await session("sensor.charger", "Connected")
     await later(seconds=31)
     assert hass.states.get(LAST).state == stored
+
+
+async def test_last_session_a_late_reading_does_not_move_its_time(hass, session, later):
+    """The charger's final reading often arrives after the session was stored (12.5, then 12.57)."""
+    await session("sensor.charger", "Charging")
+    await session(ENERGY, "12.5")
+    await session("sensor.charger", "Connected")
+    await later(seconds=31)
+    stored = hass.states.get(LAST).state
+    assert stored.startswith("12.5||")
+    await session(ENERGY, "12.57")
+    await later(hours=3)
+    await session("sensor.charger", "unavailable")
+    await session("sensor.charger", "Connected")
+    await later(seconds=31)
+    assert hass.states.get(LAST).state == stored, "a dropout hours later is not the end of a session"

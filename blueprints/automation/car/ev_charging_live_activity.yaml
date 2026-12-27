@@ -90,7 +90,8 @@ blueprint:
       description: >-
         Separated by commas. Upper/lower case doesn't matter. Leave out a comma
         that is part of a status: *Locked, car connected* is written *Locked
-        car connected*.
+        car connected*. A Wallbox says *Disconnected* when the charger itself is
+        offline, so for a Wallbox that never counts as "no car".
       default: Ready, Locked, available, disconnected, not_connected
       selector: { text: {} }
     charger_car_values:
@@ -195,8 +196,13 @@ variables: &live_vars
   location_entity: !input car_location
   empty_input: !input charger_empty_values
   empty_list: "{{ empty_input.split(',') | map('trim') | map('lower') | reject('eq', '') | list }}"
+  # Wallbox says "Disconnected" when the charger lost its connection, not when the car left.
+  charger_offline: >-
+    {% set entry = config_entry_id(charger_entity) if charger_entity not in ['', none, []] and is_state(charger_entity, 'Disconnected') else none %}
+    {{ entry is not none and config_entry_attr(entry, 'domain') == 'wallbox' }}
   # The lists are split at commas, so a comma inside a status is dropped first.
-  charger_state: "{{ states(charger_entity) | lower | replace(',', '') if charger_entity not in ['', none, []] else '' }}"
+  charger_state: >-
+    {{ states(charger_entity) | lower | replace(',', '') if charger_entity not in ['', none, []] and not charger_offline else '' }}
   charger_empty: >-
     {{ charger_state in empty_list
        and (location_entity in ['', none, []] or is_state(location_entity, 'home')) }}
