@@ -94,7 +94,7 @@ actions:
     continue_on_error: true
     data: { name: "{{ name }}", entity_id: "{{ watched }}", message: "asking for a reload: it had {{ why }} for {{ minutes | int }} minutes" }
   - action: homeassistant.reload_config_entry
-    target: { entity_id: "{{ watched }}" }
+    data: { entry_id: "{{ config_entry_id(watched) }}" }
     continue_on_error: true
   - alias: Wait for proof that it worked (a new report)
     wait_template: >-

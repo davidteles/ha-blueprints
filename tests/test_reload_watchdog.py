@@ -4,9 +4,10 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-from pytest_homeassistant_custom_component.common import async_fire_time_changed, async_mock_service
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed, async_mock_service
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .conftest import settle
@@ -23,16 +24,20 @@ def start_minute(request, freezer):
 
 @pytest.fixture
 async def watchdog(hass: HomeAssistant, load_blueprint, notify):
+    entry = MockConfigEntry(domain="car", entry_id="car_entry")
+    entry.add_to_hass(hass)
+    er.async_get(hass).async_get_or_create("sensor", "car", "battery", suggested_object_id="car_battery", config_entry=entry)
     hass.states.async_set(WATCHED, "50", {"friendly_name": "Car battery"})
     await load_blueprint(BP, {"watched": WATCHED, "problem": "either", "minutes": 10, "cooldown_hours": 2,
                               "confirm_minutes": 10, "notify_action": "notify.phone"})
     log = async_mock_service(hass, "logbook", "log")
-    outcome = {"after_reload": None}
+    outcome = {"after_reload": None, "reloads": []}
 
     @callback
     def _reload(call):
         # @callback: run in the event loop, in step with the automation (a plain function would
         # run in a worker thread, so the test could look before the reload finished).
+        outcome["reloads"].append(dict(call.data))
         if outcome["after_reload"] is not None:
             hass.states.async_set(WATCHED, outcome["after_reload"], {"friendly_name": "Car battery"}, force_update=True)
 
@@ -62,6 +67,7 @@ async def test_frozen_reload_confirmed_tells_you_once(hass, watchdog, notify, la
     await settle(hass)
     assert messages(watchdog["log"])[0].startswith("asking for a reload: it had stopped updating")
     assert messages(watchdog["log"])[-1] == "confirmed: it reports again"
+    assert watchdog["outcome"]["reloads"] == [{"entry_id": "car_entry"}], "by entry: by entity stops working in 2027.4"
     assert [c.data["title"] for c in notify] == ["🔄 Reloaded Car battery"]
 
 
