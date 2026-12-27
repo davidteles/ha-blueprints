@@ -1,0 +1,59 @@
+blueprint:
+  name: Light follows another light (or switch)
+  description: >-
+    When the main light goes on or off (at the wall, in an app, by voice), the
+    other lights do the same. For example an LED strip that follows the ceiling
+    switch, or a lamp that follows a wall switch.
+
+
+    **Scenes keep their own mix:** when a scene switches the main light, the
+    others are left to the scene. A main light that drops offline or comes back
+    switches nothing. You can still switch the other lights on their own.
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/lights/light_follows_light.yaml
+  input:
+    main:
+      name: Main light (or switch)
+      selector: { entity: { domain: [light, switch] } }
+    followers:
+      name: Lights that follow it
+      selector: { entity: { domain: [light, switch], multiple: true } }
+    skip_scenes:
+      name: Leave the others alone when a scene switched the main light
+      default: true
+      selector: { boolean: {} }
+
+mode: queued
+max: 10
+
+variables:
+  skip_scenes: !input skip_scenes
+
+triggers:
+  - trigger: state
+    entity_id: !input main
+    from: "off"
+    to: "on"
+  - trigger: state
+    entity_id: !input main
+    from: "on"
+    to: "off"
+
+conditions:
+  # A scene and everything it switches share one context.
+  - alias: Not switched by a scene
+    condition: template
+    value_template: >-
+      {{ not skip_scenes or trigger.to_state.context.id
+         not in (states.scene | map(attribute='context') | map(attribute='id') | list) }}
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ trigger.to_state.state == 'on' }}"
+    then:
+      - action: homeassistant.turn_on
+        target: { entity_id: !input followers }
+    else:
+      - action: homeassistant.turn_off
+        target: { entity_id: !input followers }

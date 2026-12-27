@@ -1,0 +1,81 @@
+blueprint:
+  name: Light follows a door
+  description: >-
+    For a storage room, pantry, closet or garage: the light goes on when the
+    door opens and off when it closes.
+
+
+    It also covers what a plain "door opens, door closes" pair misses: the door
+    was closed while its sensor was offline or while Home Assistant was
+    restarting, and a light that comes back *on* by itself after a power cut.
+    A sensor that comes back as "open" switches nothing on.
+
+
+    Use it for places you only use with the door open: with the door closed, the
+    light is meant to be off. A light you switch on by hand behind a closed door
+    stays on until one of these things happens.
+
+
+    Is the door often left open? Add the blueprint *Light off if forgotten*.
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/lights/light_follows_door.yaml
+  input:
+    door:
+      name: Door sensor or garage door
+      selector: { entity: { domain: [binary_sensor, cover] } }
+    light:
+      name: Light (or switch)
+      selector: { entity: { domain: [light, switch] } }
+    off_delay:
+      name: Switch off this long after the door closes
+      default: { seconds: 0 }
+      selector: { duration: {} }
+
+# The door opening again stops a switch-off that is still waiting.
+mode: restart
+
+triggers:
+  # Only when it was really seen closed: a sensor that comes back as "open" is not someone opening the door.
+  - trigger: state
+    entity_id: !input door
+    from: ["off", closed, closing]
+    to: ["on", open, opening]
+    id: opened
+  - trigger: state
+    entity_id: !input door
+    to: ["off", closed]
+    id: closed
+  - trigger: state
+    entity_id: !input light
+    from: [unavailable, unknown]
+    to: "on"
+    id: light_back
+  - trigger: homeassistant
+    event: start
+    id: start
+
+actions:
+  - alias: The door opened → light on
+    if:
+      - condition: trigger
+        id: opened
+    then:
+      - action: homeassistant.turn_on
+        target: { entity_id: !input light }
+      - stop: Light on
+  - alias: Wait (after a restart, for the door sensor and the light to come back)
+    if:
+      - condition: trigger
+        id: start
+    then:
+      - delay: { minutes: 1 }
+    else:
+      - delay: !input off_delay
+  - condition: state
+    entity_id: !input door
+    state: ["off", closed]
+  - condition: state
+    entity_id: !input light
+    state: "on"
+  - action: homeassistant.turn_off
+    target: { entity_id: !input light }
