@@ -282,3 +282,38 @@ async def test_docked_robot_going_offline_does_nothing(hass, robot, later):
     hass.states.async_set(VAC, "docked")
     await later(seconds=1)
     assert not _cards(robot)
+
+
+async def test_the_card_says_which_room_it_is_in(hass, load_blueprint, helpers, notify, later):
+    room = "sensor.robot_current_room"
+    await helpers(texts=["robot_phase", "robot_job"])
+    hass.states.async_set("input_text.robot_job", "Kitchen, Hall")
+    hass.states.async_set(VAC, "docked", {"battery_level": 100})
+    hass.states.async_set(AREA, "0")
+    hass.states.async_set(room, "Docked")
+    await load_blueprint("cleaning/robot_vacuum_live_activity.yaml", {
+        "vacuum": VAC, "area": AREA, "phase_helper": PHASE, "job_name": "input_text.robot_job", "room": room,
+        "name": "Robot", "notify_action": "notify.phone"})
+    hass.states.async_set(VAC, "cleaning", {"battery_level": 90})
+    await later(seconds=20)
+    assert "Kitchen, Hall" in _cards(notify)[-1].data["message"], "no room yet: the job name stays"
+    for place in ("Kitchen", "Hall"):
+        hass.states.async_set(room, place)
+        await later(seconds=5)
+        assert _cards(notify)[-1].data["message"].startswith(f"📍 {place}")
+    count = len(_cards(notify))
+    hass.states.async_set(room, "unavailable")
+    await later(seconds=5)
+    hass.states.async_set(room, "Hall")
+    await later(seconds=5)
+    assert len(_cards(notify)) <= count + 1 and "unavailable" not in str([c.data for c in notify])
+    hass.states.async_set(VAC, "returning", {"battery_level": 70})
+    await later(seconds=5)
+    assert "📍" not in _cards(notify)[-1].data["message"], "on the way home the rooms it crosses don't matter"
+    count = len(_cards(notify))
+    hass.states.async_set(room, "Kitchen")
+    await later(seconds=5)
+    assert len(_cards(notify)) == count, "crossing a room on the way home sends nothing"
+    hass.states.async_set(VAC, "docked", {"battery_level": 68})
+    await later(seconds=20)
+    assert _cards(notify)[-1].data["message"].startswith("Kitchen, Hall"), "finished: the whole job again"

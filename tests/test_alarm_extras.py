@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from pytest_homeassistant_custom_component.common import async_mock_service
 
-from homeassistant.core import CoreState
+from homeassistant.core import CoreState, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 
 from .conftest import settle
@@ -79,6 +79,63 @@ async def test_problems_do_not_stop_the_other_photo(hass, photos, notify):
     hass.services.async_register("camera", "snapshot", _first_fails)
     await put(hass, MAIN, "triggered")
     assert len(shots) == 2 and len(notify) == 2
+
+
+@pytest.fixture
+def ai(hass):
+    """A stand-in AI: gives the answers in `says`, in turn (an exception is raised)."""
+    asked, says = [], []
+
+    async def _answer(call):
+        asked.append(call.data)
+        said = says.pop(0)
+        if isinstance(said, Exception):
+            raise said
+        return {"conversation_id": "1", "data": said}
+
+    hass.services.async_register("ai_task", "generate_data", _answer, supports_response=SupportsResponse.ONLY)
+    return asked, says
+
+
+async def test_without_an_ai_nothing_is_described(hass, photos, notify, ai):
+    await photos()
+    await put(hass, MAIN, "triggered")
+    assert len(notify) == 2 and not ai[0]
+
+
+async def test_the_ai_describes_after_every_photo_is_out(hass, photos, notify, ai):
+    asked, says = ai
+    says += ["Two people by the workbench.", "Nobody visible in this photo"]
+    taken = await photos(describe_with="ai_task.home", always_there="a grey roof box")
+    await put(hass, MAIN, "triggered")
+    assert titles(notify) == ["📷 Alarm: garage", "📷 Alarm: entrance"] * 2
+    for shot, first, described, question, words in zip(taken, notify[:2], notify[2:], asked, ("Two people", "Nobody"), strict=True):
+        filename = getattr(shot.data["filename"], "template", shot.data["filename"])
+        assert question["entity_id"] == "ai_task.home" and "a grey roof box" in question["instructions"]
+        assert question["attachments"][0]["media_content_id"] == filename.replace("/media/", "media-source://media_source/local/")
+        assert described.data["message"].startswith(words) and "can be wrong" in described.data["message"]
+        assert described.data["data"]["image"] == first.data["data"]["image"] and described.data["data"]["tag"] == first.data["data"]["tag"]
+
+
+async def test_an_ai_that_fails_or_says_nothing_changes_nothing(hass, photos, notify, ai):
+    asked, says = ai
+    says += [HomeAssistantError("no credit"), ""]
+    await photos(describe_with="ai_task.home")
+    await put(hass, MAIN, "triggered")
+    assert len(asked) == 2 and len(notify) == 2
+    says += [None, {"odd": "answer"}]
+    await put(hass, MAIN, "disarmed", "triggered")
+    assert len(asked) == 4 and all(len(n.data["message"]) < 400 for n in notify)
+
+
+async def test_a_late_description_is_not_sent(hass, photos, notify, ai, freezer):
+    async def _slow(call):
+        freezer.tick(200)
+        return {"conversation_id": "1", "data": "Somebody was here."}
+    await photos((("camera.garage", "idle"),), describe_with="ai_task.home")
+    hass.services.async_register("ai_task", "generate_data", _slow, supports_response=SupportsResponse.ONLY)
+    await put(hass, MAIN, "triggered")
+    assert len(notify) == 1
 
 
 # --- Second alarm follows the main alarm ----------------------------------------------------------

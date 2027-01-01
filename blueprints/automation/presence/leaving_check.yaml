@@ -37,15 +37,15 @@ blueprint:
       default: ""
       selector: { label: {} }
     skip_climate_devices:
-      name: Skip door/window sensors on a device that has a climate entity
+      name: Skip thermostats' and cars' door/window sensors
       description: >-
         The exact rule: a door, window or opening sensor is left out when its
-        device also has a climate.* entity. That catches a thermostat's or
-        radiator valve's guessed "open window" (tado, Netatmo…) and a car's doors
-        when the car has a climate entity. It does NOT catch a car without one
-        (use the ignore label), and it DOES hide a real contact sensor that sits
-        on a device with a thermostat: put those in "Always list these". Turn
-        off to list every sensor.
+        device also has a climate.* entity or a GPS position (a device_tracker
+        whose source is gps). That catches a thermostat's or radiator valve's
+        guessed "open window" (tado, Netatmo…) and a car's doors and windows. It
+        does NOT catch a car that has neither (use the ignore label), and it DOES
+        hide a real contact sensor that sits on a device with a thermostat: put
+        those in "Always list these". Turn off to list every sensor.
       default: true
       selector: { boolean: {} }
     always_list:
@@ -93,7 +93,10 @@ variables:
     {% for s in states.binary_sensor | selectattr('attributes.device_class', 'defined')
          | selectattr('attributes.device_class', 'in', ['door', 'window', 'garage_door', 'opening']) %}
     {% set dev = device_id(s.entity_id) %}
-    {% if s.entity_id not in always_list and dev and device_entities(dev) | select('match', 'climate\\.') | list | count > 0 %}{% set ns.e = ns.e + [s.entity_id] %}{% endif %}
+    {% set others = device_entities(dev) if dev else [] %}
+    {#- Only a GPS position: a router also tracks Wi-Fi door sensors, and those are real. #}
+    {% if s.entity_id not in always_list and (others | select('match', 'climate\\.') | list
+         or others | select('match', 'device_tracker\\.') | select('is_state_attr', 'source_type', 'gps') | list) %}{% set ns.e = ns.e + [s.entity_id] %}{% endif %}
     {% endfor %}
     {% endif %}{{ ns.e }}
   openings: >-

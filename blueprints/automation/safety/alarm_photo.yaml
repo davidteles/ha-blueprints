@@ -10,6 +10,14 @@ blueprint:
     offline is skipped; if none can take a photo, the message says so.
 
 
+    **Optional: say what is on it.** Pick an AI Task entity (Settings → Devices
+    & services → OpenAI, Google, Anthropic, Ollama…) and a moment later each
+    message also says what the photo shows: "Two people by the workbench, the
+    side door is open". The photo always goes out first and never waits for the
+    AI. Unless your AI runs at home, **the photo is sent to that company**. An
+    AI can be wrong: look at the photo yourself.
+
+
     Works with any alarm_control_panel (Alarmo, a manual alarm, a cloud alarm).
     Home Assistant OS and Container keep the photos in /media.
   domain: automation
@@ -30,6 +38,16 @@ blueprint:
       name: Folder inside /media
       default: alarm_photos
       selector: { text: {} }
+    describe_with:
+      name: Describe the photos with (optional)
+      description: An AI Task entity that can look at pictures. Empty means the photos go nowhere but your phones.
+      default: []
+      selector: { entity: { domain: ai_task } }
+    always_there:
+      name: What is always in the picture (optional)
+      description: So the AI doesn't report it, e.g. "a grey roof box hangs from the garage ceiling, a motorbike stands below it".
+      default: ""
+      selector: { text: { multiline: true } }
     notify_action:
       name: Notification action
       description: e.g. notify.mobile_app_your_phone, or a notify group for several phones.
@@ -43,6 +61,8 @@ max_exceeded: silent
 variables:
   cameras: !input cameras
   folder: !input folder
+  describe_with: !input describe_with
+  always_there: !input always_there
   notify_action: !input notify_action
 
 triggers:
@@ -58,6 +78,7 @@ actions:
       online: "{{ expand(cameras) | rejectattr('state', 'in', ['unavailable', 'unknown']) | map(attribute='entity_id') | list }}"
       # expand() sorts by name: keep the order you chose
       ready: "{{ cameras | select('in', online) | list }}"
+      stamp: "{{ now().strftime('%Y-%m-%d_%H-%M-%S') }}"
   - if:
       - condition: template
         value_template: "{{ ready | count == 0 }}"
@@ -72,7 +93,7 @@ actions:
       for_each: "{{ ready }}"
       sequence:
         - variables:
-            file: "{{ folder }}/{{ now().strftime('%Y-%m-%d_%H-%M-%S') }}_{{ repeat.item.split('.')[1] }}.jpg"
+            file: "{{ folder }}/{{ stamp }}_{{ repeat.item.split('.')[1] }}.jpg"
         - action: camera.snapshot
           target: { entity_id: "{{ repeat.item }}" }
           data: { filename: "/media/{{ file }}" }
@@ -86,3 +107,47 @@ actions:
               image: "/media/local/{{ file }}"
               tag: "alarm-photo-{{ repeat.item.split('.')[1] }}"
               push: { interruption-level: time-sensitive }
+  - alias: Every photo is out. Now say what is on them, one by one
+    if:
+      - condition: template
+        value_template: "{{ describe_with not in ['', none, []] }}"
+    then:
+      - repeat:
+          for_each: "{{ ready }}"
+          sequence:
+            - variables:
+                file: "{{ folder }}/{{ stamp }}_{{ repeat.item.split('.')[1] }}.jpg"
+                answer: {}
+            - action: ai_task.generate_data
+              continue_on_error: true
+              response_variable: answer
+              data:
+                task_name: alarm photo
+                entity_id: "{{ describe_with }}"
+                instructions: >-
+                  A home security camera ({{ states[repeat.item].name }}) took this photo when the alarm went off. In one or
+                  two short sentences, at most 200 characters, say what matters to the owners who are away: how many people
+                  are visible, what they are doing and wearing, any animal, any open door. Describe only what you can really
+                  see and do not guess who anyone is. If nobody is visible, say "Nobody visible in this photo" and nothing
+                  about it being safe. If the picture is dark or unclear, say so. Plain text, no introduction.
+                  {{ 'Always there, so do not mention it: ' ~ always_there if always_there | trim else '' }}
+                attachments:
+                  - media_content_id: "media-source://media_source/local/{{ file }}"
+                    media_content_type: image/jpeg
+            - variables:
+                text: "{{ ((answer.data if answer is mapping else '') | default('', true) | string | trim)[:300] }}"
+            - alias: The same message again, now with the description (no answer, or too late, leaves it as it is)
+              if:
+                - condition: template
+                  value_template: "{{ text | length > 3 and (now() - trigger.to_state.last_changed).total_seconds() < 180 }}"
+              then:
+                - action: "{{ notify_action }}"
+                  continue_on_error: true
+                  data:
+                    title: "📷 Alarm: {{ states[repeat.item].name }}"
+                    message: "{{ text }}\n🤖 Described by an AI, which can be wrong. Press and hold for the photo."
+                    data:
+                      image: "/media/local/{{ file }}"
+                      tag: "alarm-photo-{{ repeat.item.split('.')[1] }}"
+                      alert_once: true
+                      push: { interruption-level: time-sensitive, sound: none }

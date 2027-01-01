@@ -1,0 +1,99 @@
+blueprint:
+  name: Seasonal decorations — hide them while they are packed away
+  description: >-
+    Christmas tree lights, a balcony string, a Halloween projector: once they are
+    unplugged and packed away, their cards, chips and modes only get in the way
+    for eleven months.
+
+
+    Put one **label** (e.g. "Christmas") on those devices. While any of them is
+    online, a toggle helper is on. Once all of them have been offline for two
+    hours, it turns off. Plug one in next year and it turns on again within five
+    minutes. A new decoration only needs the label.
+
+
+    **On your dashboard:** give every seasonal card, chip or section a visibility
+    condition on the toggle. In your own automations, use it as a condition.
+
+
+    **Create first:** the label (Settings → Areas, labels & zones → Labels) and a
+    **Toggle helper**, e.g. "Christmas season". Put the label on the device, or
+    only on its light or plug.
+
+
+    Unplugged for an evening longer than that? Everything comes back by itself. A
+    Home Assistant restart starts the two hours again, so nothing disappears too
+    early. Decorations on a smart plug: label the decoration, not the plug (the
+    plug stays online).
+  domain: automation
+  source_url: https://github.com/davidteles/ha-blueprints/blob/main/blueprints/automation/system/seasonal_decorations.yaml
+  input:
+    label:
+      name: Label on the decorations
+      selector: { label: {} }
+    season:
+      name: Season toggle
+      selector: { entity: { domain: input_boolean } }
+    packed_after:
+      name: Packed away after being offline for
+      default: { hours: 2 }
+      selector: { duration: {} }
+    put_away:
+      name: When they are packed away (optional)
+      description: For example set a "Christmas mode" dropdown back to off.
+      default: []
+      selector: { action: {} }
+    brought_out:
+      name: When they are back (optional)
+      default: []
+      selector: { action: {} }
+
+mode: single
+max_exceeded: silent
+
+variables:
+  label: !input label
+  season: !input season
+  packed_after: !input packed_after
+  packed_s: >-
+    {% set d = packed_after %}{{ (d.get('days', 0) * 86400 + d.get('hours', 0) * 3600 + d.get('minutes', 0) * 60
+       + d.get('seconds', 0)) | int if d is mapping else 7200 }}
+  # A labelled device counts with its lights and switches: a button or an update entity says nothing about being plugged in.
+  members: >-
+    {{ (label_entities(label) + (label_devices(label) | map('device_entities') | sum(start=[])
+        | select('search', '^(light|switch)[.]') | list)) | unique | reject('eq', season) | list }}
+  online: "{{ members | map('states') | reject('in', ['unavailable', 'unknown']) | list | count > 0 }}"
+  offline_s: >-
+    {% set ns = namespace(last=none) %}
+    {% for m in members if states[m] is not none %}{% set c = states[m].last_changed %}{% if ns.last is none or c > ns.last %}{% set ns.last = c %}{% endif %}{% endfor %}
+    {{ (now() - ns.last).total_seconds() if ns.last is not none else 0 }}
+
+triggers:
+  - trigger: time_pattern
+    minutes: /5
+  - trigger: homeassistant
+    event: start
+
+conditions:
+  - alias: Something has the label (an empty label changes nothing)
+    condition: template
+    value_template: "{{ members | count > 0 }}"
+
+actions:
+  - choose:
+      - alias: One is online again → the season starts
+        conditions:
+          - condition: template
+            value_template: "{{ online and is_state(season, 'off') }}"
+        sequence:
+          - action: input_boolean.turn_on
+            target: { entity_id: "{{ season }}" }
+          - sequence: !input brought_out
+      - alias: All of them offline for long enough → packed away
+        conditions:
+          - condition: template
+            value_template: "{{ not online and is_state(season, 'on') and offline_s >= packed_s }}"
+        sequence:
+          - action: input_boolean.turn_off
+            target: { entity_id: "{{ season }}" }
+          - sequence: !input put_away

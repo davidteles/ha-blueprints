@@ -72,6 +72,14 @@ blueprint:
       description: An entity whose state names the current job, e.g. a Text helper with the rooms you sent it to.
       default: []
       selector: { entity: {} }
+    room:
+      name: Current room (optional)
+      description: >-
+        A sensor with the room the robot is in now (Roborock, Dreame and others
+        have one). The card then says "📍 Kitchen" instead of the job name while
+        it cleans, and changes when the robot moves on.
+      default: []
+      selector: { entity: { domain: [sensor, input_text] } }
     error_text:
       name: Error text (optional)
       description: >-
@@ -144,6 +152,7 @@ variables: &live_vars
   battery_entity: !input battery
   learned_entity: !input learned
   job_entity: !input job_name
+  room_entity: !input room
   error_entity: !input error_text
   phase_entity: !input phase_helper
   name: !input name
@@ -176,6 +185,10 @@ variables: &live_vars
     {{ (states(battery_entity) | float(0) | round(0) | int) if battery_entity not in ['', none, []]
        else (state_attr(vac_entity, 'battery_level') | int(-1)) }}
   job: "{{ states(job_entity) if job_entity not in ['', none, []] and has_value(job_entity) else '' }}"
+  # Only while it works: on the way home, the rooms it crosses say nothing about the job.
+  room: >-
+    {% set r = states(room_entity) if room_entity not in ['', none, []] else '' %}
+    {{ '📍 ' ~ r if vac in ['cleaning', 'paused', 'error'] and r | lower not in ['', 'none', 'unknown', 'unavailable', 'docked'] else '' }}
   key: "{{ (job or 'default')[:40] }}"
   memory: "{{ (states(learned_entity) | from_json({})) if learned_entity not in ['', none, []] else {} }}"
   expected: "{{ memory.get(key, 0) | int(0) }}"
@@ -233,6 +246,10 @@ triggers:
     not_to: [unknown, unavailable]
     for: !input stuck_after
     id: stuck_area
+  - trigger: state
+    entity_id: !input room
+    not_to: [unknown, unavailable]
+    id: room
   - trigger: state
     entity_id: !input error_text
     not_to: [unknown, unavailable]
@@ -362,6 +379,7 @@ actions:
               - condition: template
                 value_template: >-
                   {{ phase == 'cleaning' and (trigger.id in ['state', 'problem', 'style'] or prev != 'cleaning'
+                     or (trigger.id == 'room' and room != '')
                      or (trigger.id == 'area' and vac == 'cleaning' and area % 2 == 0
                          and trigger.from_state is not none and trigger.from_state.state != trigger.to_state.state)) }}
             sequence:
@@ -377,7 +395,7 @@ actions:
                   card_message: >-
                       {#- The side text already shows m² (or minutes without an area sensor): don't repeat it here. -#}
                       {%- set p = (problem[:1] | upper ~ problem[1:]) if problem else '' -%}
-                      {{ [p, job, ((mins | float(0) | round(0) | int) ~ ' min') if has_area else '', ('🔋 ' ~ batt ~ '%') if batt >= 0 else '', ('~' ~ left ~ ' min left') if left > 0 else ''] | select | join(' · ') or 'Cleaning' }}
+                      {{ [p, room or job, ((mins | float(0) | round(0) | int) ~ ' min') if has_area else '', ('🔋 ' ~ batt ~ '%') if batt >= 0 else '', ('~' ~ left ~ ' min left') if left > 0 else ''] | select | join(' · ') or 'Cleaning' }}
               - if:
                   - condition: template
                     value_template: "{{ style == 'normal' }}"

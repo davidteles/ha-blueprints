@@ -9,7 +9,9 @@ These fixtures cover both ways it can be wrong, and the ways out:
 | plain window contact                      | listed  | always                 |
 | thermostat's guessed "open window"        | skipped | option off             |
 | car door, car has a climate entity        | skipped | option off             |
-| car door, car has no climate entity       | LISTED  | (use the ignore label) |
+| car door, car has a GPS position          | skipped | option off             |
+| car door, car has neither                 | LISTED  | (use the ignore label) |
+| Wi-Fi door sensor a router also tracks    | listed  | always                 |
 | real contact on a hub with a thermostat   | SKIPPED | "Always list these"    |
 | sensor with the ignore label              | skipped | never (ignore wins)    |
 | `opening` device class (a gate)           | listed  | always                 |
@@ -28,6 +30,8 @@ PLAIN = ("binary_sensor.kitchen_window", "window", "Kitchen Window")
 THERMOSTAT = ("binary_sensor.hall_thermostat_open_window", "window", "Hall Thermostat Window")
 CAR_WITH_CLIMATE = ("binary_sensor.car_door", "door", "Car Door")
 CAR_NO_CLIMATE = ("binary_sensor.old_car_door", "door", "Old Car Door")
+CAR_WITH_GPS = ("binary_sensor.new_car_window", "window", "New Car Window")
+WIFI_CONTACT = ("binary_sensor.shed_door", "door", "Shed Door")
 HUB_CONTACT = ("binary_sensor.hub_bedroom_window", "window", "Bedroom Window")
 LABELLED = ("binary_sensor.fridge_door", "door", "Fridge Door")
 GATE = ("binary_sensor.side_gate", "opening", "Side Gate")
@@ -37,11 +41,13 @@ DEVICES = {
     "Hall thermostat": [THERMOSTAT[0], "climate.hall"],
     "Car": [CAR_WITH_CLIMATE[0], "climate.car"],
     "Old car": [CAR_NO_CLIMATE[0]],
+    "New car": [CAR_WITH_GPS[0], "device_tracker.new_car"],
+    "Wi-Fi door sensor": [WIFI_CONTACT[0], "device_tracker.shed_door"],
     "Hub with thermostat": [HUB_CONTACT[0], "climate.hub"],
     "Fridge": [LABELLED[0]],
     "Gate sensor": [GATE[0]],
 }
-ALL = [PLAIN, THERMOSTAT, CAR_WITH_CLIMATE, CAR_NO_CLIMATE, HUB_CONTACT, LABELLED, GATE]
+ALL = [PLAIN, THERMOSTAT, CAR_WITH_CLIMATE, CAR_NO_CLIMATE, CAR_WITH_GPS, WIFI_CONTACT, HUB_CONTACT, LABELLED, GATE]
 
 
 @pytest.fixture
@@ -60,6 +66,8 @@ async def house(hass: HomeAssistant):
     hass.states.async_set("zone.home", "1")
     for climate in ("climate.hall", "climate.car", "climate.hub"):
         hass.states.async_set(climate, "heat")
+    hass.states.async_set("device_tracker.new_car", "not_home", {"source_type": "gps"})
+    hass.states.async_set("device_tracker.shed_door", "home", {"source_type": "router"})
     for entity_id, device_class, name in ALL:
         hass.states.async_set(entity_id, "on", {"device_class": device_class, "friendly_name": name})
     return label.label_id
@@ -75,9 +83,9 @@ async def _listed(hass, load_blueprint, notify, later, **inputs) -> set[str]:
 
 async def test_default_rule_both_directions(hass, house, load_blueprint, notify, later):
     listed = await _listed(hass, load_blueprint, notify, later, ignore_label=house)
-    assert listed == {PLAIN[2], CAR_NO_CLIMATE[2], GATE[2]}
+    assert listed == {PLAIN[2], CAR_NO_CLIMATE[2], WIFI_CONTACT[2], GATE[2]}
     # The two ways the rule is wrong, kept visible on purpose:
-    assert CAR_NO_CLIMATE[2] in listed, "a car without a climate entity is NOT skipped (use the ignore label)"
+    assert CAR_NO_CLIMATE[2] in listed, "a car with neither climate nor position is NOT skipped (use the ignore label)"
     assert HUB_CONTACT[2] not in listed, "a real contact on a device with a thermostat IS skipped by default"
 
 
@@ -95,6 +103,6 @@ async def test_option_off_lists_everything_except_ignored(hass, house, load_blue
 
 
 async def test_only_skipped_sensors_open_sends_nothing(hass, house, load_blueprint, notify, later):
-    for entity_id, device_class, name in (PLAIN, CAR_NO_CLIMATE, HUB_CONTACT, GATE, LABELLED):
+    for entity_id, device_class, name in (PLAIN, CAR_NO_CLIMATE, WIFI_CONTACT, HUB_CONTACT, GATE, LABELLED):
         hass.states.async_set(entity_id, "off", {"device_class": device_class, "friendly_name": name})
     assert await _listed(hass, load_blueprint, notify, later, ignore_label=house) == set()
