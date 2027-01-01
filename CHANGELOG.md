@@ -2,6 +2,19 @@
 
 All notable changes to this project. Versions follow [semantic versioning](https://semver.org/); each entry links to its full release notes on GitHub, which also say how each change was tested.
 
+## [1.24.0] — 2027-01-01
+
+One new blueprint, *Seasonal decorations*, and three improvements from daily use ([#79](https://github.com/davidteles/ha-blueprints/pull/79)).
+
+- **New, Seasonal decorations:** put one label on the Christmas lights (or any seasonal device) and use one toggle for your dashboard cards. It's on while any of them is online, off once all have been offline for two hours (you can change that), and on again within five minutes when one is plugged in next year. Optional actions both ways.
+- **Robot vacuum Live Activity:** new optional *Current room* input. While the robot cleans, the card shows "📍 Kitchen" instead of the job's name and changes when it moves on.
+- **Photos when the alarm goes off:** new optional *Describe the photos with* input, an AI Task entity. Every photo is sent first. Then each message is updated with what the photo shows, unless the AI fails or takes more than three minutes. It's empty by default. Unless your AI runs at home, the photos are sent to that company, and an AI can be wrong.
+- **Leaving check:** it also leaves out the doors and windows of a device that has a GPS position, so a car without a climate entity is no longer listed as open at home. Wi-Fi door sensors that a router tracks stay on the list.
+
+**Tests:** 539 scenario tests (530 before) on Home Assistant 2026.10.4 and 2026.12.3. `python tools/try_in_home_assistant.py` imports all 60 blueprints into a real, throw-away Home Assistant 2026.12.4 and also drives the new one. The public versions were not tried with a real robot, alarm, AI or phone.
+
+_Upgrading:_ re-import the blueprints you use; the new inputs are optional. If you want a car's door or window on the leaving check's list again, add it to *Always list these*.
+
 ## [1.23.0] — 2026-12-27
 
 13 new blueprints ([#74](https://github.com/davidteles/ha-blueprints/pull/74)), and a review of all the others: what happens after a restart, or when a device drops offline for a moment ([#71](https://github.com/davidteles/ha-blueprints/pull/71), [#72](https://github.com/davidteles/ha-blueprints/pull/72), [#73](https://github.com/davidteles/ha-blueprints/pull/73)).
@@ -336,6 +349,7 @@ Live Activities, forgotten phone, backup pause.
 - **Shopping:** buy-again ranking, add without duplicates (script), shopping list by voice.
 - **Small helpers:** pause an appliance while a window is open, alert that clears itself.
 
+[1.24.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.24.0
 [1.23.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.23.0
 [1.22.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.22.0
 [1.21.0]: https://github.com/davidteles/ha-blueprints/releases/tag/v1.21.0
