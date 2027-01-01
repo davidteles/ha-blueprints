@@ -130,7 +130,7 @@ def stand_in_home(port: int) -> dict:
         numbers[f"v_{name}"] = {"min": -1000, "max": 100000, "step": 0.1, "initial": value}
         toggles[f"v_{name}_offline"] = {}
         add("sensor", name, state="{{ states('input_number.v_%s') }}" % name, availability=online % name, device_class=kind, unit_of_measurement=unit)
-    for name in ("freezer_plug", "garage_dehumidifier"):
+    for name in ("freezer_plug", "garage_dehumidifier", "christmas_lights"):
         toggles |= {f"v_{name}": {}, f"v_{name}_offline": {}}
         add("switch", name, state=is_on % name, availability=online % name, turn_on=switch(name, True), turn_off=switch(name, False))
     # An alarm that never does what it is asked.
@@ -139,7 +139,7 @@ def stand_in_home(port: int) -> dict:
     def alarm(name: str, **times) -> dict:
         return {"platform": "manual", "name": name, "unique_id": name, "code_arm_required": False, "delay_time": 0, "arming_time": 0, "trigger_time": 30, **times}
 
-    for name in ("cheap_hours", "heating_memory", "party", "away", "v_heater"):
+    for name in ("cheap_hours", "heating_memory", "party", "away", "v_heater", "christmas"):
         toggles[name] = {}
     return {
         "homeassistant": {"name": "Trial", "latitude": 0, "longitude": OFFSET * 15, "elevation": 0, "unit_system": "metric",
@@ -526,8 +526,34 @@ async def away_simulation(home: Home) -> list:
     return steps
 
 
+async def seasonal_decorations(home: Home) -> list:
+    lights, season = "switch.christmas_lights", "input_boolean.christmas"
+    label = (await home.ask("config/label_registry/create", name="Christmas"))["label_id"]
+    await home.ask("config/entity_registry/update", entity_id=lights, labels=[label])
+    look = await home.automation("system/seasonal_decorations.yaml", label=label, season=season, packed_after={"seconds": 4},
+                                 put_away=[{"action": "script.phone", "data": {"message": "Christmas is packed away"}}])
+
+    async def now() -> None:  # instead of waiting for the next full five minutes
+        await home.do("automation.trigger", look, skip_condition=False)
+
+    await now()
+    steps = [("the lights are online, switched off: the season starts", await home.becomes(season, "on"))]
+    await home.set(christmas_lights_offline=True)
+    await home.becomes(lights, "unavailable")
+    await now()
+    steps.append(("just unplugged: still on", await home.still(season, "on", 1)))
+    await asyncio.sleep(4)
+    await now()
+    steps.append(("unplugged for long enough: off, and your action runs", await home.becomes(season, "off") and await home.hears("packed away")))
+    await home.set(christmas_lights_offline=False)
+    await home.becomes(lights, "off")
+    await now()
+    return [*steps, ("plugged in again: back on", await home.becomes(season, "on"))]
+
+
 TRIES = [dehumidifier_cheap_hours, heating_away_when_far, light_follows_door, light_follows_light, light_off_if_forgotten, presence_light_hand_wins,
-         alarm_follows_alarm, alarm_photo, freezer_watch, room_lost_power, low_battery_summary, number_out_of_range, away_simulation]
+         alarm_follows_alarm, alarm_photo, freezer_watch, room_lost_power, low_battery_summary, number_out_of_range, away_simulation,
+         seasonal_decorations]
 
 
 async def after_a_restart(home: Home) -> list:
